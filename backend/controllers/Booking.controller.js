@@ -14,6 +14,7 @@ import { createRefundReconciliation } from './refundReconciliation.js';
 import { normalizeIdempotencyKey } from '../utils/idempotency.js';
 import AuditEvent from '../models/AuditEventModel.js';
 import { recordAuditEvent, requestAuditContext } from '../utils/auditEvent.js';
+import { validatePaymentSuccess } from '../utils/paymentTransitions.js';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 export const reconcileRefund = createRefundReconciliation({ model: BookingModel, provider: stripe });
@@ -104,6 +105,7 @@ export const verifyStripePayment = async (req, res) => {
     const session = await stripe.checkout.sessions.retrieve(booking.stripeSessionId);
 
     if (session.payment_status === 'paid') {
+      validatePaymentSuccess(booking, session, { sessionId: booking.stripeSessionId });
       await markBookingPaid(booking, session.payment_intent || null, 'client-verify');
       return res.status(200).json({
         success: true,

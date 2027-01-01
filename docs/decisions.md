@@ -34,6 +34,12 @@ Decision: Use `KYC_MODE=ocr_manual` by default for the free pilot. Registration 
 
 Reason: This keeps the approved free pilot within its cost and privacy boundary and prevents an accidental browser/provider biometric flow from being treated as production identity assurance.
 
+## D-008: Guard Stripe webhook state transitions
+
+Decision: Treat Stripe payment/refund webhooks as idempotent state transitions with provider identity and amount validation. A successful payment may only move a pending booking to paid; a confirmed refund must match its stored payment intent and expected PKR amount before moving the booking to refunded.
+
+Reason: Webhooks can arrive late, duplicated or out of order. Terminal-state guards prevent stale events from reviving failed bookings or approving a refund belonging to another payment.
+
 ## D-005: Stripe test mode
 
 Decision: Keep Stripe in test mode during the free pilot.

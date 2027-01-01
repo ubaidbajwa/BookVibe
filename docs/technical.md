@@ -71,3 +71,11 @@ FastAPI handles CNIC OCR, face matching and liveness provider calls. It is an in
 - Add background jobs for emails, push delivery and retryable provider calls.
 - Add versioned database migration procedures and query-plan review.
 
+# Payment reliability boundary
+
+Stripe checkout requests use a provider idempotency key in the form `checkout_<booking idempotency key or booking id>`. Refund requests use `refund_<booking id>`. The internal booking idempotency key prevents duplicate booking records; the provider key prevents a retry from creating a second Checkout Session.
+
+Before a successful payment transition, the backend verifies the stored checkout session/payment intent identity, booking metadata when present, server-calculated PKR amount in minor units and currency. The shared transition helper only permits `pending -> paid`; failed or refunded bookings cannot be resurrected by a late webhook. Refund confirmation separately validates payment intent, expected amount, currency and full-refund flag.
+
+Webhook event IDs are inserted before business handling with a unique index, so sequential/concurrent duplicate deliveries do not repeat the business effect. A handler failure deletes the event marker to allow Stripe retry. A durable processing lease and crash recovery for a process killed after insertion remain launch work.
+

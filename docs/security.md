@@ -70,3 +70,13 @@ The review baseline is OWASP Top 10 2025, with special attention to broken acces
 - [ ] Logs redact credentials and KYC values.
 - [ ] Backup restore and account deletion procedures tested.
 
+# Stripe payment and webhook controls
+
+- Verify the raw Stripe signature before any mutation.
+- Do not trust client payment status, amount or session identifiers.
+- Match stored checkout session/payment intent identity, booking metadata, server-calculated PKR amount and currency before marking paid.
+- Reject late success events for failed or refunded bookings; duplicate success is a no-op.
+- Validate refund payment intent, expected amount, PKR currency and full-refund flag before approval.
+- Use provider idempotency keys for checkout/refund retries and keep raw provider payloads out of audit metadata.
+- Treat live Stripe delivery, crash recovery leases and staging reconciliation as launch-gated evidence.
+

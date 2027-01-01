@@ -295,7 +295,7 @@ Copy this section for every bounded task.
 - Evidence: `npm test` passed 34 tests with 0 failures and 2 external MongoDB/Redis tests skipped; audit-specific tests passed 3/3. Node syntax checks and `git diff --check` are required before acceptance.
 - Security impact: Adds searchable history for selected high-risk actions without copying protected identity/payment data into the event metadata.
 - Limit: Coverage is partial. Stripe webhook outcomes, admin user/property actions, authorization denials, account security events, authorized query API, retention and runtime database failure policy remain open. Audit writes currently occur after the business mutation and need transaction/durable retry verification.
-- Result: `verified locally`
+- Result: `partial — transition boundary verified locally`
 - Coordinator decision: `needs follow-up`.
 
 ### Task ID: P1-SEC-002
@@ -333,4 +333,13 @@ Copy this section for every bounded task.
 - Behavior: `ocr_manual` is the safe default. Biometric public/authenticated routes return a non-success disabled response, registration and resubmission skip face/liveness provider calls and remain pending for manual review, and admin queue responses omit biometric scores in pilot mode. Frontend uses a normal selfie upload and does not render liveness/face-match controls in pilot mode.
 - Evidence: backend syntax checks passed; backend suite reported 49 tests, 47 passed, 0 failed and 2 guarded integration tests skipped; KYC mode tests cover safe default, explicit biometric mode and invalid-mode fail-closed behavior; frontend lint passed with 0 errors and 10 existing warnings; frontend build passed.
 - Limit: Live multipart/admin authorization/provider behavior and staging verification remain pending. `KYC_MODE=biometric` is not approved for the free pilot.
+
+### Task ID: P1-STRIPE-001
+
+- Task title: Guard Stripe payment/refund transitions and webhook recovery
+- Result: `partial — transition boundary verified locally`
+- Files changed: `backend/utils/paymentTransitions.js`, `backend/controllers/StripeWebhook.controller.js`, `backend/test/payment-transitions.test.js`, `backend/package.json`, task/status documentation.
+- Behavior: Payment success only moves `pending -> paid` with matching intent validation; stale failure events cannot overwrite paid/refunded bookings; refund webhooks require matching payment intent, expected amount, PKR currency and `refunded=true`; confirmed refunds move to terminal `approved` plus `paymentStatus=refunded`.
+- Evidence: Backend suite reported 54 tests, 52 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped. New transition tests cover idempotent success, intent mismatch, stale failure, refund payload validation and terminal refund handling. Existing reconciliation tests cover fake-provider success, mismatch, provider failure and concurrent state changes. Node syntax check passed.
+- Limit: Full Stripe HTTP handler fake tests, event lease/crash recovery, payment/refund ledger entries, real Stripe delivery/signature verification and isolated MongoDB/Redis runtime tests remain pending; payout-provider integration is not part of this slice.
 

@@ -25,7 +25,7 @@ class StripeService {
    * @param {Object} params - Session parameters
    * @returns {Promise<Object>} The created checkout session
    */
-  async createCheckoutSession({ bookingId, userId, property, checkIn, checkOut, stayDays, totalPrice }) {
+  async createCheckoutSession({ bookingId, userId, property, checkIn, checkOut, stayDays, totalPrice, idempotencyKey }) {
     const bId = bookingId.toString();
     const checkoutQuery = new URLSearchParams({
       checkIn,
@@ -62,6 +62,8 @@ class StripeService {
         },
         quantity: 1,
       }]
+    }, {
+      idempotencyKey: idempotencyKey ? `checkout_${idempotencyKey}` : `checkout_${bId}`,
     });
   }
 

@@ -170,7 +170,8 @@ class BookingService {
           checkIn,
           checkOut,
           stayDays: booking.stayDays,
-          totalPrice: booking.totalPrice
+          totalPrice: booking.totalPrice,
+          idempotencyKey: booking.idempotencyKey || booking._id,
         });
         booking.stripeSessionId = session.id;
         booking.stripeCheckoutUrl = session.url;

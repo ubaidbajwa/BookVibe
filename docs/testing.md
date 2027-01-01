@@ -60,3 +60,10 @@ Use Playwright or an equivalent browser runner for:
 
 Every status entry must name the command, date, result, warnings and unresolved risk. A green build does not prove payment, KYC or authorization correctness unless the relevant test ran.
 
+# Stripe reliability test matrix
+
+- Shared payment transition tests cover pending-to-paid, duplicate success, failed/refunded resurrection prevention and payment-intent mismatch.
+- Synthetic provider-object tests cover checkout session identity, booking metadata, amount and PKR currency validation.
+- Refund tests cover matching intent/amount/currency/refunded flag, terminal approval and existing fake-provider reconciliation outcomes.
+- Backend command: `npm test` — 55 tests discovered, 53 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped because isolated variables are absent.
+- No live Stripe charge, Stripe CLI delivery or production credential was used; HTTP signature/retry/crash-recovery verification remains pending.

@@ -4,6 +4,13 @@ import ProcessedWebhookEvent from '../models/ProcessedWebhookEvent.js';
 import notificationService from '../services/notification.service.js';
 import AuditEvent from '../models/AuditEventModel.js';
 import { recordAuditEvent } from '../utils/auditEvent.js';
+import {
+  applyPaymentSucceeded,
+  applyPaymentFailed,
+  validatePaymentSuccess,
+  validateRefundWebhook,
+  applyRefundSucceeded,
+} from '../utils/paymentTransitions.js';
 
 const recordWebhookAudit = async (model, {
   eventId,
@@ -115,17 +122,17 @@ const resolveBooking = async ({
  * @returns {Promise<Object>} The updated booking document.
  */
 const markBookingPaid = async (booking, paymentIntentId = null, source = 'webhook') => {
-  if (!booking || booking.paymentStatus === 'paid') {
+  if (!booking) {
     return booking;
   }
 
-  booking.paymentStatus = 'paid';
-  booking.bookingStatus = 'confirmed';
-  booking.expiresAt = undefined; // cancel TTL so MongoDB won't auto-delete this doc
-
-  if (paymentIntentId && !booking.stripePaymentIntentId) {
-    booking.stripePaymentIntentId = paymentIntentId;
+  const transition = applyPaymentSucceeded(booking, paymentIntentId);
+  if (!transition.applied) {
+    return booking;
   }
+
+  Object.assign(booking, transition.update);
+  booking.expiresAt = undefined; // cancel TTL so MongoDB won't auto-delete this doc
 
   await booking.save();
 
@@ -171,14 +178,16 @@ const markBookingFailed = async (booking, reason = 'Payment failed') => {
   // is ['pending','paid','failed','refunded'] — 'pending' is the unpaid state, so
   // the old 'unpaid' guard never matched and abandoned/failed Stripe checkouts were
   // never released, leaving them 'pending' and silently blocking those dates.
-  if (!booking || booking.paymentStatus !== 'pending') {
+  if (!booking) {
     return booking;
   }
 
-  booking.paymentStatus = 'failed';
-  if (reason === 'checkout.session.expired') {
-    booking.bookingStatus = 'cancel';
+  const transition = applyPaymentFailed(booking, reason);
+  if (!transition.applied) {
+    return booking;
   }
+
+  Object.assign(booking, transition.update);
 
   await booking.save();
 
@@ -276,6 +285,7 @@ const stripeWebhook = async (req, res) => {
           }
 
           targetBookingId = booking._id;
+          validatePaymentSuccess(booking, session, { sessionId: session.id });
           await markBookingPaid(booking, session.payment_intent || null, 'checkout.session.completed');
           break;
         }
@@ -308,6 +318,7 @@ const stripeWebhook = async (req, res) => {
             break;
           }
           targetBookingId = booking._id;
+          validatePaymentSuccess(booking, intent);
           await markBookingPaid(booking, intent.id, 'payment_intent.succeeded');
           break;
         }
@@ -339,8 +350,16 @@ const stripeWebhook = async (req, res) => {
           }
 
           targetBookingId = booking._id;
-          booking.refundStatus = 'approved';
-          booking.refundResolvedAt = new Date();
+          validateRefundWebhook(booking, charge);
+          const refundTransition = applyRefundSucceeded(booking);
+          if (!refundTransition.applied) {
+            break;
+          }
+          Object.assign(booking, refundTransition.update, { refundResolvedAt: new Date() });
+          booking.stripeRefundAmount = charge.amount_refunded;
+          booking.stripeRefundCurrency = String(charge.currency).toLowerCase();
+          booking.stripeRefundStatus = 'succeeded';
+          booking.stripeRefundCheckedAt = new Date();
           await booking.save();
 
           await notificationService.notifyUser(booking.userId, 'refund:updated', {

@@ -36,9 +36,21 @@ booking created -> checkout session -> signed webhook -> identity/amount/currenc
 
 Required invariants: raw-body signature verification, booking/payment identity match, amount/currency match, separate event and business idempotency, and retryable crash handling.
 
-Current progress: Stripe webhook signature verification and insert-first duplicate-event protection are implemented locally.
+Current progress: Stripe webhook signature verification, insert-first duplicate-event protection, shared payment state guards, checkout-session idempotency keys and provider amount/currency/session checks are implemented locally.
 
-Current gaps: webhook crash recovery, event lease/timeout handling, provider reconciliation and runtime Stripe verification remain unproven. Webhook receipt, duplicate, success and failure audit events are locally covered; hosted/provider verification remains open.
+Payment transition rules:
+
+| Current | Event/command | Next | Allowed? |
+|---|---|---|---|
+| `pending` | verified successful Stripe payment | `paid` + booking `confirmed` | Yes |
+| `pending` | failed/expired Stripe payment | `failed` / booking `cancel` | Yes |
+| `paid` | duplicate successful payment | `paid` | No-op |
+| `failed` | successful payment event | `failed` | Reject |
+| `refunded` | successful payment event | `refunded` | Reject |
+
+Amounts use integer minor units (`PKR * 100`). Checkout session ID, payment intent, metadata booking ID, amount and `pkr` currency must match before a paid transition.
+
+Current gaps: webhook crash recovery and event lease/timeout handling remain open. Provider reconciliation exists for refunds, while live Stripe verification, full webhook HTTP tests and payment/refund ledger integration remain unproven. Webhook receipt, duplicate, success and failure audit events are locally covered; hosted/provider verification remains open.
 
 ## Refund
 
@@ -86,5 +98,5 @@ Approved product decision:
 CNIC OCR -> manual admin review -> approved / rejected / resubmission
 ```
 
-Current implementation also contains face-match and liveness paths. This conflict is unresolved and blocks final pilot acceptance.
+Current implementation contains face-match and liveness paths, but they are explicitly gated behind `KYC_MODE=biometric`; the approved pilot remains OCR plus manual review.
 

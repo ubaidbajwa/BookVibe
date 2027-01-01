@@ -29,7 +29,7 @@
 - [ ] Migrate or re-upload legacy public KYC assets and verify deletion against Cloudinary in staging.
 - [ ] Add request schemas and consistent error contracts.
 - [x] Add booking creation and availability request validation with explicit invalid-request error codes.
-- [ ] Add booking/payment/refund/payout state-machine rules.
+- [x] Add guarded Stripe payment/refund state transitions; payout transition coverage remains separately tracked.
 - [x] Make guest refund request `none -> requested` an atomic conditional update.
 - [x] Make host/admin refund approval and rejection transitions conditional and single winner.
 - [ ] Build reconciliation workflow for uncertain Stripe refund outcomes.
@@ -59,14 +59,14 @@
 - [x] Add an opt-in real-Redis parallel-lock integration harness.
 - [x] Add a guarded MongoDB/Redis `BookingService.createBooking()` concurrency harness with cleanup.
 - [ ] Run MongoDB/Redis integration tests for concurrent booking requests in an isolated test environment.
-- [ ] Add Stripe webhook/refund/payout tests with fakes.
+- [ ] Add full Stripe webhook/refund/payout tests with fakes (shared transition and fake-provider reconciliation tests are present; HTTP webhook, crash-recovery and payout coverage remain).
 - [ ] Add frontend component and browser tests.
 - [x] Add GitHub CI for backend, frontend and Python verification checks; GitHub security settings remain separately verified.
 - [ ] Add Docker build and image scanning to CI after local Docker builds are verified.
 
 ## Next execution order
 
-1. `P1-STRIPE-001` — add explicit payment/refund transitions, webhook recovery and fake-provider tests.
+1. `P1-STRIPE-002` — add webhook lease/crash recovery, full fake webhook HTTP tests and payment/refund ledger entries.
 2. `P0-TEST-005` — run the guarded MongoDB/Redis harness only against a dedicated isolated environment.
 3. `DEVOPS-DOCKER-001` — verify local images, add Docker CI scanning and capture smoke evidence when Docker is available.
 
