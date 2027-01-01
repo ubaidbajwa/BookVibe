@@ -31,11 +31,9 @@ P0_INTEGRATION=1
 P0_TEST_ALLOW_DB_MUTATION=1
 MONGO_URL=<isolated-test-mongodb-url>
 REDIS_URL=<isolated-test-redis-url>
-P0_TEST_PROPERTY_ID=<test-property-id>
-P0_TEST_USER_ID=<test-user-id>
 ```
 
-Run from `backend` with `npm test`. The test creates two future booking attempts, asserts one lock winner, and removes only the booking IDs it created.
+Run from `backend` with `npm test`. The test creates synthetic host, guest and property fixtures, runs two future booking attempts, asserts one lock winner, and removes only the fixtures and booking IDs it created.
 
 ## Container requirements
 

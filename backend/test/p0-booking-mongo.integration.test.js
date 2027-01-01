@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import BookingModel from '../models/BookingModel.js';
 import PropertyModel from '../models/PropertyModel.js';
+import UserAndHostModel from '../models/UserAndHostModel.js';
 import bookingService from '../services/booking.service.js';
 
 const requiredEnv = [
@@ -10,8 +11,6 @@ const requiredEnv = [
   'P0_TEST_ALLOW_DB_MUTATION',
   'MONGO_URL',
   'REDIS_URL',
-  'P0_TEST_PROPERTY_ID',
-  'P0_TEST_USER_ID',
 ];
 const missing = requiredEnv.filter((name) => {
   if (name === 'P0_INTEGRATION' || name === 'P0_TEST_ALLOW_DB_MUTATION') {
@@ -25,26 +24,54 @@ const skipReason = missing.length
 
 test('real MongoDB and Redis allow only one overlapping booking', { skip: skipReason }, async () => {
   await mongoose.connect(process.env.MONGO_URL);
-  const propertyId = new mongoose.Types.ObjectId(process.env.P0_TEST_PROPERTY_ID);
-  const userId = new mongoose.Types.ObjectId(process.env.P0_TEST_USER_ID);
-  const property = await PropertyModel.findById(propertyId).select('hostBy available onlyVerifiedGuests');
-  assert.ok(property, 'P0_TEST_PROPERTY_ID must reference a test property');
-  assert.equal(property.available, true, 'test property must be available');
-  assert.equal(property.onlyVerifiedGuests, false, 'test property must not require KYC for this test');
-
-  const checkIn = new Date(Date.now() + 400 * 24 * 60 * 60 * 1000);
-  const checkOut = new Date(checkIn.getTime() + 24 * 60 * 60 * 1000);
-  const payload = {
-    propertyId: propertyId.toString(),
-    userId: userId.toString(),
-    checkIn: checkIn.toISOString(),
-    checkOut: checkOut.toISOString(),
-    paymentMethod: 'arrival',
-    selectedAddOns: [],
-  };
+  const fixtureTag = `p0-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let host;
+  let guest;
+  let property;
   const createdIds = [];
 
   try {
+    host = await UserAndHostModel.create({
+      username: `${fixtureTag}-host`,
+      email: `${fixtureTag}-host@example.test`,
+      password: 'SyntheticTestPassword123!',
+      dob: '1990-01-01',
+      phone: `+92300${String(Date.now()).slice(-7)}`,
+      role: 'host',
+    });
+    guest = await UserAndHostModel.create({
+      username: `${fixtureTag}-guest`,
+      email: `${fixtureTag}-guest@example.test`,
+      password: 'SyntheticTestPassword123!',
+      dob: '1991-01-01',
+      phone: `+92301${String(Date.now()).slice(-7)}`,
+      role: 'guest',
+    });
+    property = await PropertyModel.create({
+      name: `${fixtureTag} Synthetic Property`,
+      type: 'Room',
+      city: 'Lahore',
+      country: 'Pakistan',
+      address: 'Synthetic test address',
+      price: 1000,
+      pricing: { nightly: 1000 },
+      description: 'Synthetic integration-test property; not a real listing.',
+      hostBy: host._id,
+      available: true,
+      onlyVerifiedGuests: false,
+    });
+
+    const checkIn = new Date(Date.now() + 400 * 24 * 60 * 60 * 1000);
+    const checkOut = new Date(checkIn.getTime() + 24 * 60 * 60 * 1000);
+    const payload = {
+      propertyId: property._id.toString(),
+      userId: guest._id.toString(),
+      checkIn: checkIn.toISOString(),
+      checkOut: checkOut.toISOString(),
+      paymentMethod: 'arrival',
+      selectedAddOns: [],
+    };
+
     const results = await Promise.allSettled([
       bookingService.createBooking(payload),
       bookingService.createBooking(payload),
@@ -61,7 +88,7 @@ test('real MongoDB and Redis allow only one overlapping booking', { skip: skipRe
 
     const persisted = await BookingModel.countDocuments({
       _id: { $in: createdIds },
-      propertyId,
+      propertyId: property._id,
       checkIn,
       checkOut,
     });
@@ -70,6 +97,9 @@ test('real MongoDB and Redis allow only one overlapping booking', { skip: skipRe
     if (createdIds.length) {
       await BookingModel.deleteMany({ _id: { $in: createdIds } });
     }
+    if (property?._id) await PropertyModel.deleteOne({ _id: property._id });
+    if (host?._id) await UserAndHostModel.deleteOne({ _id: host._id });
+    if (guest?._id) await UserAndHostModel.deleteOne({ _id: guest._id });
   }
 });
 

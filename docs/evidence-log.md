@@ -138,7 +138,7 @@ Copy this section for every bounded task.
 - Commands run: `npm test` from `backend`; `node --check` for the integration test; `git diff --check`.
 - Result: `implemented locally`
 - Test count and outcome: 6 unit tests passed; real Redis and MongoDB booking test was safely skipped because isolated integration variables were not configured.
-- Safety controls: Requires `P0_INTEGRATION=1`, `P0_TEST_ALLOW_DB_MUTATION=1`, `MONGO_URL`, `REDIS_URL`, `P0_TEST_PROPERTY_ID` and `P0_TEST_USER_ID`. Uses a date 400 days in the future and removes only created booking IDs in `finally`.
+- Safety controls: Requires `P0_INTEGRATION=1`, `P0_TEST_ALLOW_DB_MUTATION=1`, `MONGO_URL` and `REDIS_URL`. Creates synthetic host/guest/property fixtures with unique tags, uses a date 400 days in the future, and removes only created bookings and fixtures in `finally`.
 - What was not verified: Actual MongoDB/Redis execution, HTTP-level concurrency, live provider calls and deployment configuration.
 - Remaining risks: The harness must run against a dedicated test database/property/user before booking concurrency can be accepted.
 - Follow-up task IDs: `P0-TEST-005` (execute in isolated staging and capture evidence).
@@ -148,9 +148,11 @@ Copy this section for every bounded task.
 
 - Task title: Execute isolated MongoDB/Redis booking integration test
 - Result: `blocked`
-- Readiness check: `P0_INTEGRATION`, `P0_TEST_ALLOW_DB_MUTATION`, `MONGO_URL`, `REDIS_URL`, `P0_TEST_PROPERTY_ID` and `P0_TEST_USER_ID` are all missing from the current environment.
+- Readiness check: `P0_INTEGRATION`, `P0_TEST_ALLOW_DB_MUTATION`, `MONGO_URL` and `REDIS_URL` are required; fixture IDs are no longer required because the harness creates synthetic fixtures itself.
 - Safety decision: No external connection or database mutation was attempted; no credential values were read or exposed.
 - Required next action: Configure an isolated test MongoDB/Redis environment and dedicated fixture IDs, then run `npm test` from `backend`.
+- Latest verification: `node --test test/p0-integration.test.js test/p0-booking-mongo.integration.test.js` reported 2 tests, 0 passed, 0 failed and 2 skipped; both skips were caused by the guarded environment checks. No external connection was attempted.
+- Self-seeding verification: `node --check test/p0-booking-mongo.integration.test.js` passed; full backend `npm test` reported 62 tests, 60 passed, 0 failed and 2 guarded integration tests skipped. The real MongoDB/Redis path remains unexecuted until isolated URLs are configured.
 
 ### Task ID: P0-SEC-BIZ-002
 

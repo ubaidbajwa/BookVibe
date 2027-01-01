@@ -81,7 +81,7 @@ Status: `in progress` — local remediation, hosted CI and the KYC pilot boundar
 - P0 remediation completed locally for `ADMIN_PIN`, booking lock fail-closed behavior, lock scope, and KYC private storage/response filtering. See `docs/evidence-log.md` task `P0-SEC-BIZ-001`.
 - No production launch or live payment is authorized; runtime regression tests and legacy KYC asset handling remain open.
 - `P0-TEST-001` and the synthetic parallel-lock slice are passing: 6/6 tests. Guarded real-Redis and MongoDB booking tests are present but skipped here because isolated integration variables are not configured.
-- `P0-TEST-005` is blocked safely: all required integration variables are missing, so no external database/Redis connection was attempted.
+- `P0-TEST-005` harness is now self-seeding: it creates synthetic host, guest and property fixtures and cleans them up, so manual fixture IDs are no longer needed. The guarded test was rechecked locally and remains blocked until dedicated isolated MongoDB/Redis URLs are supplied.
 - `P0-SEC-BIZ-002` upload hardening is verified locally: KYC MIME, signature and size validation tests pass before provider upload.
 - KYC deletion now selects the stored Cloudinary delivery type; legacy public asset migration and live deletion verification remain open.
 - KYC upload multipart abuse test passes locally; MIME/signature mismatch and claimed/actual file size mismatch are rejected.
