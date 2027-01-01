@@ -23,6 +23,7 @@ import {
   getRefundRequests,
   updateRefundStatus,
   adminProcessRefund,
+  reconcileRefund,
   confirmCashPayment,
   releaseDeposit,
   claimDeposit,
@@ -140,6 +141,7 @@ router.get('/admin/refunds', isAuthenticated, isAuthorized('admin'), requireAdmi
  * @desc Admin processing of a refund.
  */
 router.patch('/admin/refund/:id', isAuthenticated, isAuthorized('admin'), requireAdminGate, adminProcessRefund);
+router.post('/admin/refund/:id/reconcile', isAuthenticated, isAuthorized('admin'), requireAdminGate, reconcileRefund);
 
 /**
  * @route GET /api/bookings/admin/all-bookings
@@ -165,7 +167,10 @@ router.post('/:id/cancel', isAuthenticated, isAuthorized('guest', 'host'), cance
  * @route GET /api/bookings/:id
  * @desc Get details of a single booking.
  */
-router.get('/:id', isAuthenticated, getSingleBooking);
+router.get('/:id', isAuthenticated, (req, res, next) => {
+  if (req.user?.role === 'admin') return requireAdminGate(req, res, next);
+  return next();
+}, getSingleBooking);
 
 /**
  * @route DELETE /api/bookings/:id

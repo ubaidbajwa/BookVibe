@@ -7,11 +7,16 @@ import bookingService from "../services/booking.service.js";
 import notificationService from "../services/notification.service.js";
 import paymentService from "../services/payment.service.js";
 import { markBookingPaid } from "./StripeWebhook.controller.js";
+import { parseBookingWindow, parseCreateBooking } from '../utils/bookingRequest.js';
+import { claimRefundRequest, transitionRefund } from '../utils/refundTransitions.js';
+import { recordStripeRefund } from '../utils/refundTracking.js';
+import { createRefundReconciliation } from './refundReconciliation.js';
+import { normalizeIdempotencyKey } from '../utils/idempotency.js';
+import AuditEvent from '../models/AuditEventModel.js';
+import { recordAuditEvent, requestAuditContext } from '../utils/auditEvent.js';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-
-const PLATFORM_FEE_PERCENT = 10;
-const HOST_DEBT_LIMIT = 10000; // PKR
+export const reconcileRefund = createRefundReconciliation({ model: BookingModel, provider: stripe });
 
 // --- Guest Controllers ---
 
@@ -27,34 +32,22 @@ const HOST_DEBT_LIMIT = 10000; // PKR
  */
 export const createBooking = async (req, res) => {
   try {
-    const {
-      propertyId,
-      subUnitId,
-      checkIn,
-      checkOut,
-      paymentMethod,
-      selectedAddOns,
-      totalPrice: _ignored,
-      ...food
-    } = req.body;
+    const bookingInput = parseCreateBooking(req.body);
+    const idempotencyKey = normalizeIdempotencyKey(req.get('Idempotency-Key'));
     const result = await bookingService.createBooking({
-      propertyId,
-      subUnitId,
+      ...bookingInput,
       userId: req.user._id,
-      checkIn,
-      checkOut,
-      paymentMethod,
-      selectedAddOns,
-      ...food
+      idempotencyKey,
     });
     res.status(result.session ? 200 : 201).json({
       success: true,
       ...result
     });
   } catch (error) {
-    res.status(400).json({
+    res.status(error.statusCode || (error.code === 'BOOKING_LOCK_BUSY' ? 409 : 400)).json({
       success: false,
-      message: error.message
+      message: error.message,
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 };
@@ -149,12 +142,7 @@ export const verifyStripePayment = async (req, res) => {
  */
 export const checkAvailability = async (req, res) => {
   try {
-    const {
-      propertyId,
-      subUnitId,
-      checkIn,
-      checkOut
-    } = req.body;
+    const { propertyId, subUnitId, checkIn, checkOut } = parseBookingWindow(req.body);
     const isAvailable = await bookingService.checkAvailability(
       propertyId, checkIn, checkOut, subUnitId
     );
@@ -164,9 +152,10 @@ export const checkAvailability = async (req, res) => {
     
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message
+      message: error.statusCode === 400 ? error.message : 'Availability check failed',
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 };
@@ -337,10 +326,10 @@ export const requestRefund = async (req, res) => {
     if (booking.refundStatus !== 'none') {
       return res.status(400).json({ success: false, message: 'A refund request already exists for this booking.' });
     }
-    booking.refundStatus = 'requested';
-    booking.refundReason = reason;
-    booking.refundRequestedAt = new Date();
-    await booking.save();
+    const claimed = await claimRefundRequest(BookingModel, booking._id, req.user._id, reason);
+    if (!claimed) {
+      return res.status(409).json({ success: false, code: 'REFUND_ALREADY_REQUESTED', message: 'A refund request already exists for this booking.' });
+    }
     await notificationService.notifyHost(booking.propertyId.hostBy, 'refund:requested', {
       type: 'refund',
       title: 'Refund Requested',
@@ -498,14 +487,17 @@ export const updateRefundStatus = async (req, res) => {
     }
 
     // Guard: a refund already in-flight (admin or a previous attempt set it to
-    // 'processing') must not be re-triggered here. Without this, a host could fire
-    // a SECOND Stripe refund while the first is still settling. Recovery of a stuck
-    // 'processing' record is handled from the admin panel.
+    // 'processing') must not be re-triggered here. An uncertain provider outcome
+    // needs manual reconciliation before any new action is considered.
     if (booking.refundStatus === 'processing') {
       return res.status(400).json({
         success: false,
         message: 'This refund is already being processed. Please wait for it to settle.',
       });
+    }
+
+    if (booking.refundStatus !== 'requested') {
+      return res.status(409).json({ success: false, message: 'Refund is not awaiting review.' });
     }
 
     if (refundStatus === 'approved') {
@@ -523,9 +515,11 @@ export const updateRefundStatus = async (req, res) => {
           });
         }
 
-        booking.refundStatus = 'processing';
-        await booking.save();
-
+      }
+      if (!await transitionRefund(BookingModel, booking._id, 'requested', 'processing')) {
+        return res.status(409).json({ success: false, message: 'Refund was already claimed for review.' });
+      }
+      if (booking.paymentMethod === 'stripe') {
         try {
           const amountInSmallestUnit = Math.round(
             parseFloat(booking.refundAmount.toFixed(2)) * 100
@@ -536,26 +530,27 @@ export const updateRefundStatus = async (req, res) => {
           // refunded once, so if both the host and admin paths fire for the same
           // booking+amount, Stripe returns the original refund instead of issuing a
           // second one. Diverging keys here would defeat that protection.
-          await stripe.refunds.create(
+          const refund = await stripe.refunds.create(
             {
               payment_intent: booking.stripePaymentIntentId,
               amount: amountInSmallestUnit,
             },
             { idempotencyKey: `refund_${booking._id}` }
           );
+          if (!await recordStripeRefund(BookingModel, booking, refund)) {
+            return res.status(202).json({ success: true, refundStatus: 'processing', message: 'Refund is awaiting provider confirmation or review.' });
+          }
         } catch (stripeError) {
-          booking.refundStatus = 'requested';
-          await booking.save();
           return res.status(502).json({
             success: false,
-            message: `Stripe refund failed: ${stripeError.message}`,
+            message: 'Stripe refund outcome is uncertain. Admin review is required before retrying.',
           });
         }
       }
 
-      booking.refundStatus = 'approved';
-      booking.refundResolvedAt = new Date();
-      await booking.save();
+      if (!await transitionRefund(BookingModel, booking._id, 'processing', 'approved', { refundResolvedAt: new Date() })) {
+        return res.status(409).json({ success: false, message: 'Refund state changed during processing.' });
+      }
 
       await notificationService.notifyUser(booking.userId, 'refund:updated', {
         type: 'refund',
@@ -566,10 +561,12 @@ export const updateRefundStatus = async (req, res) => {
       return res.json({ success: true, refundStatus: 'approved' });
 
     } else if (refundStatus === 'rejected') {
-      booking.refundStatus = 'rejected';
-      booking.refundResolvedAt = new Date();
-      if (rejectedReason) booking.refundRejectedReason = rejectedReason;
-      await booking.save();
+      if (!await transitionRefund(BookingModel, booking._id, 'requested', 'rejected', {
+        refundResolvedAt: new Date(),
+        ...(rejectedReason ? { refundRejectedReason: rejectedReason } : {}),
+      })) {
+        return res.status(409).json({ success: false, message: 'Refund was already claimed for review.' });
+      }
 
       await notificationService.notifyUser(booking.userId, 'refund:updated', {
         type: 'refund',
@@ -602,69 +599,26 @@ export const updateRefundStatus = async (req, res) => {
  */
 export const confirmCashPayment = async (req, res) => {
   try {
-    const booking = await BookingModel.findById(req.params.id).populate('propertyId', 'hostBy name');
-    if (!booking) return res.status(404).json({
-      success: false,
-      message: 'Booking not found'
+    const result = await paymentService.confirmCashBookingPayment(req.params.id, req.user._id);
+    await recordAuditEvent(AuditEvent, {
+      eventKey: `cash-payment:${req.params.id}:${result.alreadyConfirmed ? 'already-confirmed' : 'confirmed'}`,
+      action: 'cash_payment.confirmed',
+      targetType: 'booking',
+      targetId: req.params.id,
+      result: 'success',
+      ...requestAuditContext(req),
+      metadata: { paymentMethod: 'cash', status: result.alreadyConfirmed ? 'already_confirmed' : 'confirmed' },
     });
-    if (booking.propertyId?.hostBy?.toString() !== req.user._id.toString()) {
-      return res.status(403).json({
-        success: false,
-        message: 'Unauthorized: Not your property'
-      });
-    }
-
-    // Guard: this endpoint is exclusively for cash-on-arrival bookings
-    if (booking.paymentMethod !== 'arrival') {
-      return res.status(400).json({
-        success: false,
-        message: `Cannot confirm cash payment on a booking with payment method '${booking.paymentMethod}'.`,
-      });
-    }
-
-    // Guard: idempotency — if cash was already confirmed, return success without
-    // re-recording the debt. Without this, a double-click or duplicate API call
-    // would invoke recordCashBookingDebt() a second time; the debtRecorded flag
-    // inside that function now blocks the second write, but catching it here
-    // avoids the extra DB round-trip and gives a clear response.
-    if (booking.paymentStatus === 'paid' && booking.debtRecorded) {
-      return res.json({
-        success: true,
-        message: 'Cash payment already confirmed'
-      });
-    }
-
-    // HOST_DEBT_LIMIT guard
-    // Accepting a cash booking increases the host's commission debt to BookVibe
-    // (10% platform fee). If confirming this booking would push the debt over
-    // PKR 10,000, reject — the host must settle their balance first.
-    const host = await UserAndHostModel.findById(req.user._id).select('outstandingDebt');
-    const pendingFee = Math.round((booking.totalPrice || 0) * PLATFORM_FEE_PERCENT / 100);
-    const projected = (host?.outstandingDebt || 0) + pendingFee;
-
-    if (projected > HOST_DEBT_LIMIT) {
-      return res.status(403).json({
-        success: false,
-        code: 'HOST_DEBT_LIMIT',
-        message: `Accepting this booking would bring your outstanding BookVibe commission to PKR ${projected.toLocaleString()}, exceeding the PKR ${HOST_DEBT_LIMIT.toLocaleString()} limit. Please settle your balance before accepting new cash bookings.`,
-        outstandingDebt: host?.outstandingDebt || 0,
-        pendingFee,
-        projectedDebt: projected,
-      });
-    }
-
-    booking.paymentStatus = 'paid';
-    await booking.save();
-
-    await paymentService.recordCashBookingDebt(booking._id);
     res.json({
       success: true,
-      message: 'Cash payment confirmed & commission debt recorded'
+      message: result.alreadyConfirmed ? 'Cash payment already confirmed' : 'Cash payment confirmed & commission debt recorded'
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message
+      message: error.message,
+      ...(error.code ? { code: error.code } : {}),
+      ...(error.projectedDebt ? { outstandingDebt: error.outstandingDebt, pendingFee: error.pendingFee, projectedDebt: error.projectedDebt } : {}),
     });
   }
 };
@@ -1052,6 +1006,9 @@ export const adminProcessRefund = async (req, res) => {
         message: 'This booking has no refund request to process.',
       });
     }
+    if (booking.refundStatus !== 'requested') {
+      return res.status(409).json({ success: false, message: 'Refund is not awaiting review.' });
+    }
 
     if (status === 'completed') {
       if (booking.paymentMethod === 'stripe') {
@@ -1068,13 +1025,11 @@ export const adminProcessRefund = async (req, res) => {
           });
         }
 
-        // Mark as 'processing' and persist BEFORE calling Stripe.
-        // If the server crashes after Stripe succeeds but before our save,
-        // the next admin attempt sees 'processing' and can investigate rather
-        // than issuing a second refund.
-        booking.refundStatus = 'processing';
-        await booking.save();
-
+      }
+      if (!await transitionRefund(BookingModel, booking._id, 'requested', 'processing')) {
+        return res.status(409).json({ success: false, message: 'Refund was already claimed for review.' });
+      }
+      if (booking.paymentMethod === 'stripe') {
         try {
           // Safe float → integer conversion: clamp to 2 decimal places first to
           // avoid floating-point drift (e.g. 1500.000000001 * 100 = 150000.0000001).
@@ -1084,39 +1039,55 @@ export const adminProcessRefund = async (req, res) => {
 
           // Idempotency key prevents Stripe issuing a second refund if we
           // retry after a network failure between Stripe and our server.
-          await stripe.refunds.create(
+          const refund = await stripe.refunds.create(
             {
               payment_intent: booking.stripePaymentIntentId,
               amount: amountInSmallestUnit,
             },
             { idempotencyKey: `refund_${booking._id}` }
           );
+          if (!await recordStripeRefund(BookingModel, booking, refund)) {
+            return res.status(202).json({ success: true, refundStatus: 'processing', message: 'Refund is awaiting provider confirmation or review.' });
+          }
         } catch (stripeError) {
-          // Revert to 'requested' so admin can retry after investigating.
-          booking.refundStatus = 'requested';
-          await booking.save();
           return res.status(502).json({
             success: false,
-            message: `Stripe refund failed: ${stripeError.message}`,
+            message: 'Stripe refund outcome is uncertain. Investigate before retrying.',
           });
         }
       }
 
       // Cash bookings: refund handled offline by admin.
+      if (!await transitionRefund(BookingModel, booking._id, 'processing', 'approved', { refundResolvedAt: new Date() })) {
+        return res.status(409).json({ success: false, message: 'Refund state changed during processing.' });
+      }
       booking.refundStatus = 'approved';
-      booking.refundResolvedAt = new Date();
     } else {
+      if (!await transitionRefund(BookingModel, booking._id, 'requested', 'rejected', { refundResolvedAt: new Date() })) {
+        return res.status(409).json({ success: false, message: 'Refund was already claimed for review.' });
+      }
       booking.refundStatus = 'rejected';
-      booking.refundResolvedAt = new Date();
     }
-
-    await booking.save();
 
     await notificationService.notifyUser(booking.userId, 'refund:updated', {
       type: 'refund',
       title: `Refund ${booking.refundStatus}`,
       message: `Your refund for ${booking.propertyId?.name} was ${booking.refundStatus} by admin.`,
       link: '/my-bookings',
+    });
+
+    await recordAuditEvent(AuditEvent, {
+      eventKey: `refund:${booking._id}:${booking.refundStatus}`,
+      action: `refund.${booking.refundStatus}`,
+      targetType: 'booking',
+      targetId: booking._id,
+      result: 'success',
+      ...requestAuditContext(req),
+      metadata: {
+        refundStatus: booking.refundStatus,
+        paymentMethod: booking.paymentMethod,
+        provider: booking.paymentMethod === 'stripe' ? 'stripe' : 'offline',
+      },
     });
 
     res.json({

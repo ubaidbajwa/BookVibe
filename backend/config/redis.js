@@ -14,12 +14,12 @@ dotenv.config();
 const redisUrl = process.env.REDIS_URL;
 
 if (!redisUrl) {
-  console.warn('[Redis] REDIS_URL not set — Redis features (booking lock, cache) are disabled. The DB-level overlap guard remains active.');
+  console.warn('[Redis] REDIS_URL not set — Redis features (including the booking lock) are disabled. Booking creation will fail closed until Redis is configured.');
 }
 
 /**
  * Redis client instance. Null when REDIS_URL is not configured so callers
- * can check `if (!redis)` and degrade gracefully instead of crashing.
+ * can check `if (!redis)` and return a controlled service-unavailable response.
  */
 const redis = redisUrl
   ? new Redis(redisUrl, {

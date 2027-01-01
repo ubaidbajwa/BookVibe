@@ -1,0 +1,73 @@
+# BookVibe Technical Architecture
+
+## System context
+
+```text
+Guest / Host / Admin browser
+          |
+          | HTTPS, REST, Socket.IO
+          v
+React + Vite frontend
+          |
+          v
+Express 5 backend  <---->  MongoDB Atlas
+      |   |   |
+      |   |   +----------> Stripe webhooks and Checkout
+      |   +--------------> Cloudinary / email / Web Push / Redis
+      v
+FastAPI verification service
+      |
+      +---------------> Google Vision OCR / AWS Rekognition
+```
+
+## Service boundaries
+
+### Frontend
+
+The frontend is a React 19/Vite SPA. Redux Toolkit owns auth, accommodation and booking state. A shared Axios instance sends authenticated requests with credentials and retries a request after a successful session refresh. React Router groups public, guest, host and admin routes. Socket.IO receives real-time events.
+
+### Backend
+
+The Express 5 backend is the business source of truth. It owns authentication, role checks, property and booking rules, Stripe checkout/webhooks, refunds, payouts, complaints, notifications and admin operations. Controllers handle HTTP concerns; services contain reusable business operations.
+
+Critical middleware ordering:
+
+1. Helmet and CORS.
+2. Stripe webhook raw body route.
+3. Global and sensitive rate limits.
+4. JSON parser, cookies and file upload handling.
+5. API routers.
+
+The Stripe webhook must stay before `express.json()`.
+
+### Verification service
+
+FastAPI handles CNIC OCR, face matching and liveness provider calls. It is an internal service called by the backend with a shared internal key. It must not be directly exposed to browsers. The free pilot may use OCR plus manual review while production liveness remains an explicit feature flag and cost decision.
+
+## Data ownership
+
+- `UserAndHost`: identity, roles, verification status, trust signals and account settings.
+- `Property`: host-owned listing, pricing, availability, services, images and verification status.
+- `Booking`: dates, selected unit, server-calculated price, payment state, cancellation/refund state and soft deletion.
+- `Payout`: host payout request, commission, processing state and transaction reference.
+- Notification, complaint, review, food order, service order and push subscription models support product workflows.
+
+## Important invariants
+
+- Client price and payment flags are never authoritative.
+- Every protected resource checks both role and ownership.
+- A booking overlap must be rejected for the relevant property or sub-unit.
+- Stripe webhook signatures are verified against the raw body.
+- Duplicate webhooks, refunds and payout actions are idempotent.
+- Host payout is never available before payment and ledger rules allow it.
+- KYC data is not returned to users who do not have a legitimate need to see it.
+
+## Target hardening
+
+- Add request schemas and API contract documentation.
+- Formalize booking/payment/refund/payout state transitions.
+- Add a financial ledger instead of relying only on calculated totals.
+- Add audit events for admin, KYC, payment, refund and payout actions.
+- Add background jobs for emails, push delivery and retryable provider calls.
+- Add versioned database migration procedures and query-plan review.
+

@@ -11,6 +11,8 @@ import {
 import {
   recalculateTrustScore
 } from './User.controller.js';
+import { getPrivateMediaUrl, toStoredPrivateMedia, destroyKycMedia } from '../utils/privateMedia.js';
+import { validateImageUpload } from '../utils/validateImageUpload.js';
 
 /* ═══════════════════════════════════════════════════════
    HELPERS
@@ -71,6 +73,8 @@ const uploadTempVerificationFileBase = async (file, suffix) => {
     folder: 'BookVibe/TempVerification',
     public_id: `verify_${Date.now()}_${suffix}`,
     resource_type: 'image',
+    type: 'authenticated',
+    access_mode: 'authenticated',
     timeout: 120000,
     chunk_size: 6000000,
   });
@@ -89,6 +93,8 @@ const uploadTempVerificationFileBase = async (file, suffix) => {
  */
 const uploadTempVerificationFile = async (file, suffix) => {
   let lastError = null;
+
+  await validateImageUpload(file);
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -118,14 +124,14 @@ const uploadTempVerificationFile = async (file, suffix) => {
  * @param {string} publicId - The Cloudinary public ID.
  * @returns {Promise<void>}
  */
-const destroyCloudinaryImage = async (publicId) => {
-  if (!publicId) {
+const destroyCloudinaryImage = async (media) => {
+  if (!media) {
     return;
   }
   try {
-    await cloudinary.uploader.destroy(publicId);
+    await destroyKycMedia(typeof media === 'string' ? { public_id: media, storageType: 'authenticated' } : media);
   } catch (err) {
-    // Ignore cleanup failures
+    console.error('[Verification] KYC cleanup failed:', err);
   }
 };
 
@@ -190,7 +196,7 @@ const previewCnicOcr = async (req, res) => {
     uploadedFront = await uploadTempVerificationFile(frontImage, 'cnic_front');
 
     const result = await verifyCnic({
-      image_url: uploadedFront.secure_url
+      image_url: getPrivateMediaUrl({ ...uploadedFront, storageType: 'authenticated' })
     });
 
     // Schedule Cloudinary cleanup AFTER Python finishes
@@ -271,8 +277,8 @@ const previewFaceMatch = async (req, res) => {
     uploadedCnic = await uploadTempVerificationFile(cnicImage, 'cnic_match');
 
     const result = await verifyFaceMatch({
-      selfie_url: uploadedSelfie.secure_url,
-      cnic_url: uploadedCnic.secure_url,
+      selfie_url: getPrivateMediaUrl({ ...uploadedSelfie, storageType: 'authenticated' }),
+      cnic_url: getPrivateMediaUrl({ ...uploadedCnic, storageType: 'authenticated' }),
     });
 
     const cleanupIds = [uploadedSelfie?.public_id, uploadedCnic?.public_id].filter((id) => {
@@ -348,7 +354,7 @@ const previewLiveness = async (req, res) => {
     uploadedSelfie = await uploadTempVerificationFile(selfieImage, 'liveness');
 
     const result = await verifyLiveness({
-      selfie_url: uploadedSelfie.secure_url
+      selfie_url: getPrivateMediaUrl({ ...uploadedSelfie, storageType: 'authenticated' })
     });
 
     scheduleCleanup([uploadedSelfie.public_id], 10000);
@@ -497,7 +503,7 @@ const extractCnicData = async (req, res) => {
       });
     }
 
-    const frontUrl = user.cnicImage?.frontImage?.url;
+    const frontUrl = getPrivateMediaUrl(user.cnicImage?.frontImage);
     if (!frontUrl) {
       return res.status(400).json({
         message: 'CNIC front image not uploaded yet',
@@ -580,8 +586,8 @@ const matchFace = async (req, res) => {
       });
     }
 
-    const selfieUrl = user.selfieImage?.url;
-    const cnicFrontUrl = user.cnicImage?.frontImage?.url;
+    const selfieUrl = getPrivateMediaUrl(user.selfieImage);
+    const cnicFrontUrl = getPrivateMediaUrl(user.cnicImage?.frontImage);
 
     if (!selfieUrl || !cnicFrontUrl) {
       return res.status(400).json({
@@ -635,7 +641,7 @@ const checkLiveness = async (req, res) => {
       });
     }
 
-    const selfieUrl = user.selfieImage?.url;
+    const selfieUrl = getPrivateMediaUrl(user.selfieImage);
     if (!selfieUrl) {
       return res.status(400).json({
         message: 'Selfie image is required',
@@ -686,8 +692,8 @@ const fullKycVerification = async (req, res) => {
       });
     }
 
-    const selfieUrl = user.selfieImage?.url;
-    const cnicFrontUrl = user.cnicImage?.frontImage?.url;
+    const selfieUrl = getPrivateMediaUrl(user.selfieImage);
+    const cnicFrontUrl = getPrivateMediaUrl(user.cnicImage?.frontImage);
 
     if (!selfieUrl || !cnicFrontUrl) {
       return res.status(400).json({
@@ -843,6 +849,7 @@ const resubmitVerification = async (req, res) => {
   let uploadedFront = null;
   let uploadedBack = null;
   let uploadedSelfie = null;
+  let savedNewMedia = false;
 
   try {
     const user = await UserAndHost.findById(req.user._id);
@@ -899,30 +906,29 @@ const resubmitVerification = async (req, res) => {
           folder: 'BookVibe/TempVerification',
           public_id: `verify_${Date.now()}_selfie`,
           resource_type: 'image',
+          type: 'authenticated',
+          access_mode: 'authenticated',
           timeout: 120000,
         })
       : await uploadTempVerificationFile(selfieImage, 'selfie');
 
-    // Delete old Cloudinary images (best-effort)
-    const oldIds = [
-      user.cnicImage?.frontImage?.public_id,
-      user.cnicImage?.backImage?.public_id,
-      user.selfieImage?.public_id,
-    ].filter(Boolean);
-    oldIds.forEach((pid) => destroyCloudinaryImage(pid).catch(() => {}));
+    const oldMedia = [user.cnicImage?.frontImage, user.cnicImage?.backImage, user.selfieImage].filter(Boolean);
 
     // Run OCR + face match in parallel (liveness already validated above)
     const [ocrSettled, faceSettled] = await Promise.allSettled([
-      verifyCnic({ image_url: uploadedFront.secure_url }),
-      verifyFaceMatch({ selfie_url: uploadedSelfie.secure_url, cnic_url: uploadedFront.secure_url }),
+      verifyCnic({ image_url: getPrivateMediaUrl({ ...uploadedFront, storageType: 'authenticated' }) }),
+      verifyFaceMatch({
+        selfie_url: getPrivateMediaUrl({ ...uploadedSelfie, storageType: 'authenticated' }),
+        cnic_url: getPrivateMediaUrl({ ...uploadedFront, storageType: 'authenticated' }),
+      }),
     ]);
 
     // Update images on user document
     user.cnicImage = {
-      frontImage:  { public_id: uploadedFront.public_id,  url: uploadedFront.secure_url  },
-      backImage:   { public_id: uploadedBack.public_id,   url: uploadedBack.secure_url   },
+      frontImage: toStoredPrivateMedia(uploadedFront),
+      backImage: toStoredPrivateMedia(uploadedBack),
     };
-    user.selfieImage = { public_id: uploadedSelfie.public_id, url: uploadedSelfie.secure_url };
+    user.selfieImage = toStoredPrivateMedia(uploadedSelfie);
 
     // Process OCR result
     if (ocrSettled.status === 'fulfilled' && ocrSettled.value?.success) {
@@ -982,6 +988,8 @@ const resubmitVerification = async (req, res) => {
     }
 
     await user.save({ validateBeforeSave: false });
+    savedNewMedia = true;
+    await Promise.all(oldMedia.map((media) => destroyCloudinaryImage(media)));
     await recalculateTrustScore(user._id);
 
     const attemptsRemaining = isHost ? null : MAX_GUEST_AI_ATTEMPTS - (user.kycAiAttempts || 0);
@@ -999,9 +1007,11 @@ const resubmitVerification = async (req, res) => {
 
   } catch (error) {
     // Cleanup any partial uploads
-    [uploadedFront, uploadedBack, uploadedSelfie].forEach((u) => {
-      if (u?.public_id) destroyCloudinaryImage(u.public_id).catch(() => {});
-    });
+    if (!savedNewMedia) {
+      [uploadedFront, uploadedBack, uploadedSelfie].forEach((u) => {
+        if (u?.public_id) destroyCloudinaryImage(u.public_id).catch(() => {});
+      });
+    }
     console.error('resubmitVerification error:', error);
     const detail = error.response?.data?.detail || '';
     return res.status(error.statusCode || 500).json({

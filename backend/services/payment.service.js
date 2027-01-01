@@ -9,6 +9,8 @@ import Payout from "../models/PayoutModel.js";
 import BookingModel from "../models/BookingModel.js";
 import PropertyModel from "../models/PropertyModel.js";
 import UserAndHostModel from "../models/UserAndHostModel.js";
+import FinancialLedger from '../models/FinancialLedgerModel.js';
+import { recordFinancialLedgerEntry } from '../utils/financialLedger.js';
 
 const PLATFORM_FEE_PERCENT = 10;
 
@@ -213,6 +215,65 @@ class PaymentService {
 
     booking.debtRecorded = true;
     await booking.save();
+    await recordFinancialLedgerEntry(FinancialLedger, {
+      eventKey: `cash-commission:${booking._id}`,
+      entryType: 'cash_commission_debt',
+      direction: 'debit',
+      amount: platformFee,
+      hostId: booking.propertyId.hostBy,
+      bookingId: booking._id,
+      metadata: { paymentMethod: booking.paymentMethod, totalPrice: booking.totalPrice },
+    });
+  }
+
+  async confirmCashBookingPayment(bookingId, hostId) {
+    const session = await mongoose.startSession();
+    let result;
+    try {
+      await session.withTransaction(async () => {
+        const booking = await BookingModel.findById(bookingId)
+          .populate('propertyId', 'hostBy name')
+          .session(session);
+        if (!booking) throw Object.assign(new Error('Booking not found'), { statusCode: 404 });
+        if (booking.propertyId?.hostBy?.toString() !== hostId.toString()) {
+          throw Object.assign(new Error('Unauthorized: Not your property'), { statusCode: 403 });
+        }
+        if (booking.paymentMethod !== 'arrival') {
+          throw Object.assign(new Error(`Cannot confirm cash payment on a booking with payment method '${booking.paymentMethod}'.`), { statusCode: 400 });
+        }
+        if (booking.paymentStatus === 'paid' && booking.debtRecorded) {
+          result = { alreadyConfirmed: true };
+          return;
+        }
+
+        const pendingFee = Math.round((booking.totalPrice || 0) * PLATFORM_FEE_PERCENT / 100);
+        const host = await UserAndHostModel.findById(hostId).select('outstandingDebt').session(session);
+        const projected = (host?.outstandingDebt || 0) + pendingFee;
+        if (projected > 10000) {
+          throw Object.assign(new Error(`Accepting this booking would bring your outstanding BookVibe commission to PKR ${projected.toLocaleString()}, exceeding the PKR 10,000 limit.`), {
+            statusCode: 403, code: 'HOST_DEBT_LIMIT', outstandingDebt: host?.outstandingDebt || 0, pendingFee, projectedDebt: projected,
+          });
+        }
+
+        booking.paymentStatus = 'paid';
+        booking.debtRecorded = true;
+        await booking.save({ session });
+        await UserAndHostModel.updateOne({ _id: hostId }, { $inc: { outstandingDebt: pendingFee } }, { session });
+        await FinancialLedger.create([{
+          eventKey: `cash-commission:${booking._id}`,
+          entryType: 'cash_commission_debt',
+          direction: 'debit',
+          amount: pendingFee,
+          hostId,
+          bookingId: booking._id,
+          metadata: { paymentMethod: booking.paymentMethod, totalPrice: booking.totalPrice },
+        }], { session });
+        result = { alreadyConfirmed: false };
+      });
+      return result;
+    } finally {
+      await session.endSession();
+    }
   }
 
   /* -------------------------------------------------------------------------- */
@@ -281,45 +342,50 @@ class PaymentService {
       },
     ]);
 
-    // We also need to check which bookings haven't been included in a SUCCESSFUL payout yet
-    const previousPayouts = await Payout.find({ hostId, status: { $in: ['pending', 'processing', 'completed'] } });
-    const usedBookingIds = new Set(previousPayouts.flatMap(p => p.bookings.map(id => id.toString())));
+    const session = await mongoose.startSession();
+    let payoutResult;
+    try {
+      await session.withTransaction(async () => {
+        const previousPayouts = await Payout.find({ hostId, status: { $in: ['pending', 'processing', 'completed'] } })
+          .select('bookings').session(session);
+        const usedBookingIds = new Set(previousPayouts.flatMap(p => p.bookings.map(id => id.toString())));
+        const finalEligibleBookings = eligibleBookings.filter(b => !usedBookingIds.has(b._id.toString()) && b.netPrice > 0);
+        if (finalEligibleBookings.length === 0) throw new Error('No eligible bookings found for payout.');
 
-    const finalEligibleBookings = eligibleBookings.filter(b => !usedBookingIds.has(b._id.toString()) && b.netPrice > 0);
+        const payoutGross = finalEligibleBookings.reduce((s, b) => s + (b.netPrice || 0), 0);
+        const payoutFee = Math.round(payoutGross * PLATFORM_FEE_PERCENT / 100);
+        const hostRecord = await UserAndHostModel.findById(hostId).select('outstandingDebt').session(session);
+        const outstandingDebt = hostRecord?.outstandingDebt || 0;
+        const payoutNet = Math.max(0, payoutGross - payoutFee - outstandingDebt);
 
-    if (finalEligibleBookings.length === 0) {
-      throw new Error('No eligible bookings found for payout.');
+        const [payout] = await Payout.create([{
+          hostId,
+          bookings: finalEligibleBookings.map(b => b._id),
+          amount: payoutGross,
+          platformFee: payoutFee + outstandingDebt,
+          netAmount: payoutNet,
+          paymentMethod: paymentInfo.paymentMethod,
+          status: 'pending',
+        }], { session });
+
+        if (outstandingDebt > 0) {
+          await UserAndHostModel.updateOne({ _id: hostId, outstandingDebt }, { $set: { outstandingDebt: 0 } }, { session });
+        }
+        await FinancialLedger.create([{
+          eventKey: `payout-created:${payout._id}`,
+          entryType: 'payout_created',
+          direction: 'credit',
+          amount: payout.netAmount,
+          hostId,
+          payoutId: payout._id,
+          metadata: { gross: payoutGross, platformFee: payout.platformFee, paymentMethod: paymentInfo.paymentMethod },
+        }], { session });
+        payoutResult = payout;
+      });
+      return payoutResult;
+    } finally {
+      await session.endSession();
     }
-
-    // Compute payout amounts strictly from the bookings being linked to THIS payout.
-    // Using summary.availableForPayout (the global balance) caused ledger drift when
-    // earlier payouts had already been deducted from the host's available balance.
-    const payoutGross = finalEligibleBookings.reduce((s, b) => s + (b.netPrice || 0), 0);
-    const payoutFee = Math.round(payoutGross * PLATFORM_FEE_PERCENT / 100);
-
-    // MED-3 fix: settle the host's outstanding cash-booking commission debt at payout
-    // time and zero the debt counter. Without this, debt accumulated but was never
-    // cleared, and the host received the full 90% every time while still owing separately.
-    const hostRecord = await UserAndHostModel.findById(hostId).select('outstandingDebt');
-    const outstandingDebt = hostRecord?.outstandingDebt || 0;
-    const payoutNet = Math.max(0, payoutGross - payoutFee - outstandingDebt);
-
-    const payout = await Payout.create({
-      hostId,
-      bookings: finalEligibleBookings.map(b => b._id),
-      amount: payoutGross,
-      platformFee: payoutFee + outstandingDebt, // total platform take = Stripe fee + settled cash debt
-      netAmount: payoutNet,
-      paymentMethod: paymentInfo.paymentMethod,
-      status: 'pending',
-    });
-
-    // Zero out the settled debt so it isn't double-deducted on the next payout
-    if (outstandingDebt > 0) {
-      await UserAndHostModel.findByIdAndUpdate(hostId, { $set: { outstandingDebt: 0 } });
-    }
-
-    return payout;
   }
 }
 

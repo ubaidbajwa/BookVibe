@@ -104,7 +104,9 @@ const bookingSchema = new mongoose.Schema({
 
   // Stripe Integration
   stripeSessionId: String,
+  stripeCheckoutUrl: String,
   stripePaymentIntentId: String,
+  idempotencyKey: String,
 
   // Cancellation & Refunds
   refundStatus: {
@@ -113,6 +115,12 @@ const bookingSchema = new mongoose.Schema({
     default: 'none'
   },
   refundAmount: { type: Number, default: 0 },
+  stripeRefundId: String,
+  stripeRefundStatus: String,
+  stripeRefundAmount: Number,
+  stripeRefundCurrency: String,
+  stripeRefundCheckedAt: Date,
+  refundReconciledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'UserAndHost' },
   refundPercent: { type: Number, default: 0 },
   refundReason: String,
   refundRequestedAt: Date,
@@ -135,6 +143,7 @@ const bookingSchema = new mongoose.Schema({
 
 bookingSchema.index({ propertyId: 1, checkIn: 1, checkOut: 1 });
 bookingSchema.index({ userId: 1 });
+bookingSchema.index({ userId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
 
 // ─── MIDDLEWARE ──────────────────────────────────────────────────────────────
 

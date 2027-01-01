@@ -35,6 +35,7 @@ import {
   verifyKyc
 } from '../controllers/Admin.kyc.controller.js';
 import { requireAdminGate } from '../middlewares/adminGate.js';
+import { getAuditEvents } from '../controllers/Admin.audit.controller.js';
 
 const router = express.Router();
 
@@ -72,6 +73,7 @@ router.post('/verify-pin', pinLimiter, verifyAdminPin);
 
 // Every admin data/action route below requires a valid gate token (second factor).
 router.use(requireAdminGate);
+router.get('/audit-events', getAuditEvents);
 
 // ─── DASHBOARD ROUTES ────────────────────────────────────────────────────────
 

@@ -2,6 +2,41 @@ import Stripe from 'stripe';
 import BookingModel from '../models/BookingModel.js';
 import ProcessedWebhookEvent from '../models/ProcessedWebhookEvent.js';
 import notificationService from '../services/notification.service.js';
+import AuditEvent from '../models/AuditEventModel.js';
+import { recordAuditEvent } from '../utils/auditEvent.js';
+
+const recordWebhookAudit = async (model, {
+  eventId,
+  eventType,
+  result,
+  status,
+  targetId = undefined,
+  requestId = undefined,
+  reasonCode = undefined,
+}) => recordAuditEvent(model, {
+  eventKey: `stripe:webhook:${eventId}:${status}`,
+  action: `stripe.webhook.${eventType}`,
+  targetType: targetId ? 'booking' : 'stripe_webhook',
+  targetId,
+  requestId,
+  result,
+  metadata: {
+    status,
+    provider: 'stripe',
+    transactionRef: eventId,
+    reasonCode,
+  },
+});
+
+const auditWebhookOutcome = async (params) => {
+  try {
+    await recordWebhookAudit(AuditEvent, params);
+  } catch (error) {
+    // Audit failure must not turn a successfully acknowledged Stripe delivery
+    // into a retry storm. The business handler remains the source of truth.
+    console.error('[Webhook] Audit event failed:', error.message);
+  }
+};
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -205,6 +240,13 @@ const stripeWebhook = async (req, res) => {
   } catch (insertErr) {
     if (insertErr.code === 11000) {
       console.log(`[Webhook] Duplicate event already processed or in-flight: ${event.id}`);
+      await auditWebhookOutcome({
+        eventId: event.id,
+        eventType: event.type,
+        result: 'success',
+        status: 'duplicate',
+        requestId: req.id || req.get?.('x-request-id'),
+      });
       return res.status(200).json({ received: true, duplicate: true });
     }
     console.error('[Webhook] Failed to record event:', insertErr.message);
@@ -212,6 +254,7 @@ const stripeWebhook = async (req, res) => {
   }
 
   // Execute business logic — if it fails we delete the record so Stripe can retry.
+  let targetBookingId;
   try {
     switch (event.type) {
       case 'checkout.session.completed':
@@ -232,6 +275,7 @@ const stripeWebhook = async (req, res) => {
             break;
           }
 
+          targetBookingId = booking._id;
           await markBookingPaid(booking, session.payment_intent || null, 'checkout.session.completed');
           break;
         }
@@ -247,6 +291,7 @@ const stripeWebhook = async (req, res) => {
           if (!booking) {
             break;
           }
+          targetBookingId = booking._id;
           await markBookingFailed(booking, 'checkout.session.expired');
           break;
         }
@@ -262,6 +307,7 @@ const stripeWebhook = async (req, res) => {
             console.error(`[Webhook] No booking found for payment_intent.succeeded | intent=${intent.id}`);
             break;
           }
+          targetBookingId = booking._id;
           await markBookingPaid(booking, intent.id, 'payment_intent.succeeded');
           break;
         }
@@ -276,6 +322,7 @@ const stripeWebhook = async (req, res) => {
           if (!booking) {
             break;
           }
+          targetBookingId = booking._id;
           await markBookingFailed(booking, 'payment_intent.payment_failed');
           break;
         }
@@ -291,6 +338,7 @@ const stripeWebhook = async (req, res) => {
             break;
           }
 
+          targetBookingId = booking._id;
           booking.refundStatus = 'approved';
           booking.refundResolvedAt = new Date();
           await booking.save();
@@ -313,10 +361,28 @@ const stripeWebhook = async (req, res) => {
         break;
     }
 
+    await auditWebhookOutcome({
+      eventId: event.id,
+      eventType: event.type,
+      result: 'success',
+      status: 'processed',
+      targetId: targetBookingId,
+      requestId: req.id || req.get?.('x-request-id'),
+    });
+
     return res.status(200).json({ received: true });
   } catch (error) {
     // Business logic failed — delete the event record so Stripe retries.
     await ProcessedWebhookEvent.deleteOne({ eventId: event.id }).catch(() => {});
+    await auditWebhookOutcome({
+      eventId: event.id,
+      eventType: event.type,
+      result: 'failure',
+      status: 'failed',
+      targetId: targetBookingId,
+      requestId: req.id || req.get?.('x-request-id'),
+      reasonCode: error?.code || 'handler_error',
+    });
     console.error('[Webhook] Handler error:', error);
     return res.status(500).json({ received: false, error: 'Handler error — will retry' });
   }
@@ -324,5 +390,6 @@ const stripeWebhook = async (req, res) => {
 
 export {
   stripeWebhook,
-  markBookingPaid
+  markBookingPaid,
+  recordWebhookAudit
 };

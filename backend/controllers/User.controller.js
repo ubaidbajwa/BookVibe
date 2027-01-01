@@ -27,6 +27,8 @@ import {
 import { verifyCnic, verifyFaceMatch, getLivenessSessionResults } from "../utils/verificationService.js"
 import { notifyAdmin } from "../utils/notificationHelper.js"
 import { sendContactEmail } from "../middlewares/Emails/ContactEmail.js"
+import { getPrivateMediaUrl, toStoredPrivateMedia, destroyKycMedia } from "../utils/privateMedia.js"
+import { validateImageUpload } from "../utils/validateImageUpload.js"
 
 /* ── Helpers ──────────────────────────────────────────────── */
 
@@ -64,7 +66,7 @@ const unlinkTempFile = (tempFilePath) => {
 }
 
 const SENSITIVE =
-  "-password -refreshTokenHash -refreshTokenExpiresAt -otpHash -otpExpiresAt -phoneOtpHash -phoneOtpExpiresAt -passwordResetTokenHash -passwordResetExpiresAt"
+  "-password -refreshTokenHash -refreshTokenExpiresAt -otpHash -otpExpiresAt -phoneOtpHash -phoneOtpExpiresAt -passwordResetTokenHash -passwordResetExpiresAt -cnicImage -selfieImage -cnicData"
 
 const defaultSettings = {
   notifications: {
@@ -89,8 +91,8 @@ const recalculateTrustScore = async (userId, userInstance = null) => {
     let score = 0
     if (user.isEmailVerified) score += 15
     if (user.isPhoneVerified) score += 15
-    if (user.cnicImage?.frontImage?.url) score += 10
-    if (user.selfieImage?.url) score += 5
+    if (user.cnicImage?.frontImage?.public_id) score += 10
+    if (user.selfieImage?.public_id) score += 5
     if (user.cnicData?.cnicNumber) score += 5
 
     const [reviews, completedBookings] = await Promise.all([
@@ -247,15 +249,26 @@ const registerUser = async (req, res) => {
       return res.status(400).json({ message: "CNIC front, back and selfie are required for registration", success: false })
     }
 
+    await Promise.all([
+      validateImageUpload(frontImage),
+      validateImageUpload(backImage),
+      validateImageUpload(selfieImage),
+    ])
+
     // MED-4 fix: add explicit timeout on all registration uploads — previously these had
     // no timeout and could hang indefinitely on a degraded Cloudinary connection.
     const UPLOAD_OPTS = { timeout: 120000, chunk_size: 6000000 }
+    const KYC_UPLOAD_OPTS = {
+      ...UPLOAD_OPTS,
+      type: 'authenticated',
+      access_mode: 'authenticated',
+    }
     const livenessSessionId = req.body?.livenessSessionId || null
 
     // Upload the CNIC images first (always sourced from the client's files).
     const [f, b] = await Promise.all([
-      cloudinary.uploader.upload(frontImage.tempFilePath, { folder: "BookVibe/Users/CNIC", ...UPLOAD_OPTS }),
-      cloudinary.uploader.upload(backImage.tempFilePath,  { folder: "BookVibe/Users/CNIC", ...UPLOAD_OPTS }),
+      cloudinary.uploader.upload(frontImage.tempFilePath, { folder: "BookVibe/Users/CNIC", ...KYC_UPLOAD_OPTS }),
+      cloudinary.uploader.upload(backImage.tempFilePath,  { folder: "BookVibe/Users/CNIC", ...KYC_UPLOAD_OPTS }),
     ])
     unlinkTempFile(frontImage.tempFilePath)
     unlinkTempFile(backImage.tempFilePath)
@@ -286,8 +299,8 @@ const registerUser = async (req, res) => {
     // Selfie source: the AWS live frame when available (authoritative), otherwise
     // the client-uploaded file (host fallback — an admin reviews it manually).
     const s = awsSelfieBase64
-      ? await cloudinary.uploader.upload(`data:image/jpeg;base64,${awsSelfieBase64}`, { folder: "BookVibe/Users/Selfie", ...UPLOAD_OPTS })
-      : await cloudinary.uploader.upload(selfieImage.tempFilePath, { folder: "BookVibe/Users/Selfie", ...UPLOAD_OPTS })
+      ? await cloudinary.uploader.upload(`data:image/jpeg;base64,${awsSelfieBase64}`, { folder: "BookVibe/Users/Selfie", ...KYC_UPLOAD_OPTS })
+      : await cloudinary.uploader.upload(selfieImage.tempFilePath, { folder: "BookVibe/Users/Selfie", ...KYC_UPLOAD_OPTS })
     unlinkTempFile(selfieImage.tempFilePath)
 
     let profileImage = null
@@ -305,13 +318,17 @@ const registerUser = async (req, res) => {
     let ocrBackResult = null
     let faceMatchResult = null
 
-    try { ocrResult = await verifyCnic({ image_url: f.secure_url }) }
+    const frontPrivateUrl = getPrivateMediaUrl({ ...f, storageType: 'authenticated' })
+    const backPrivateUrl = getPrivateMediaUrl({ ...b, storageType: 'authenticated' })
+    const selfiePrivateUrl = getPrivateMediaUrl({ ...s, storageType: 'authenticated' })
+
+    try { ocrResult = await verifyCnic({ image_url: frontPrivateUrl }) }
     catch (e) {
         if (e.response?.data?.detail === 'INVALID_DOCUMENT_TYPE') {
             await Promise.all([
-                cloudinary.uploader.destroy(f.public_id),
-                cloudinary.uploader.destroy(b.public_id),
-                cloudinary.uploader.destroy(s.public_id),
+                destroyKycMedia(toStoredPrivateMedia(f)),
+                destroyKycMedia(toStoredPrivateMedia(b)),
+                destroyKycMedia(toStoredPrivateMedia(s)),
             ])
             return res.status(400).json({
                 success: false,
@@ -321,17 +338,17 @@ const registerUser = async (req, res) => {
         }
     }
 
-    try { ocrBackResult = await verifyCnic({ image_url: b.secure_url }) }
+    try { ocrBackResult = await verifyCnic({ image_url: backPrivateUrl }) }
     catch { /* non-critical — front CNIC is primary */ }
 
-    try { faceMatchResult = await verifyFaceMatch({ selfie_url: s.secure_url, cnic_url: f.secure_url }) }
+    try { faceMatchResult = await verifyFaceMatch({ selfie_url: selfiePrivateUrl, cnic_url: frontPrivateUrl }) }
     catch (e) {
       if (role !== 'host') {
         // Guests need face match to auto-verify — service down is a hard blocker
         await Promise.all([
-          cloudinary.uploader.destroy(f.public_id),
-          cloudinary.uploader.destroy(b.public_id),
-          cloudinary.uploader.destroy(s.public_id),
+          destroyKycMedia(toStoredPrivateMedia(f)),
+          destroyKycMedia(toStoredPrivateMedia(b)),
+          destroyKycMedia(toStoredPrivateMedia(s)),
         ])
         return res.status(503).json({
           message: "Face matching service is unavailable. Please try again in a few minutes.",
@@ -350,9 +367,9 @@ const registerUser = async (req, res) => {
     // Hard reject — selfie clearly doesn't match CNIC photo
     if (faceDecision === "rejected") {
       await Promise.all([
-        cloudinary.uploader.destroy(f.public_id),
-        cloudinary.uploader.destroy(b.public_id),
-        cloudinary.uploader.destroy(s.public_id),
+        destroyKycMedia(toStoredPrivateMedia(f)),
+        destroyKycMedia(toStoredPrivateMedia(b)),
+        destroyKycMedia(toStoredPrivateMedia(s)),
       ])
       return res.status(400).json({
         message: `Identity check failed. Your selfie does not match the CNIC photo (${faceConfidence}% match). Please use your own CNIC.`,
@@ -379,9 +396,9 @@ const registerUser = async (req, res) => {
       if (role !== 'host') {
         console.warn(`[KYC-REJECT] Face matched (${faceConfidence}%) but text unreadable. User: ${email}`)
         await Promise.all([
-          cloudinary.uploader.destroy(f.public_id),
-          cloudinary.uploader.destroy(b.public_id),
-          cloudinary.uploader.destroy(s.public_id),
+          destroyKycMedia(toStoredPrivateMedia(f)),
+          destroyKycMedia(toStoredPrivateMedia(b)),
+          destroyKycMedia(toStoredPrivateMedia(s)),
         ])
         return res.status(400).json({
           success: false,
@@ -400,9 +417,9 @@ const registerUser = async (req, res) => {
       : null
     if (cnicExists) {
       await Promise.all([
-        cloudinary.uploader.destroy(f.public_id),
-        cloudinary.uploader.destroy(b.public_id),
-        cloudinary.uploader.destroy(s.public_id),
+        destroyKycMedia(toStoredPrivateMedia(f)),
+        destroyKycMedia(toStoredPrivateMedia(b)),
+        destroyKycMedia(toStoredPrivateMedia(s)),
         ...(profileImage?.public_id ? [cloudinary.uploader.destroy(profileImage.public_id)] : []),
       ])
       return res.status(400).json({
@@ -422,9 +439,9 @@ const registerUser = async (req, res) => {
     })
     if (banned) {
       await Promise.all([
-        cloudinary.uploader.destroy(f.public_id),
-        cloudinary.uploader.destroy(b.public_id),
-        cloudinary.uploader.destroy(s.public_id),
+        destroyKycMedia(toStoredPrivateMedia(f)),
+        destroyKycMedia(toStoredPrivateMedia(b)),
+        destroyKycMedia(toStoredPrivateMedia(s)),
         ...(profileImage?.public_id ? [cloudinary.uploader.destroy(profileImage.public_id)] : []),
       ])
       return res.status(403).json({
@@ -476,10 +493,10 @@ const registerUser = async (req, res) => {
       username, email, password, dob, phone: normalizedPhone, address, role,
       profileImage,
       cnicImage: {
-        frontImage: { public_id: f.public_id, url: f.secure_url },
-        backImage:  { public_id: b.public_id, url: b.secure_url },
+        frontImage: toStoredPrivateMedia(f),
+        backImage: toStoredPrivateMedia(b),
       },
-      selfieImage: { public_id: s.public_id, url: s.secure_url },
+      selfieImage: toStoredPrivateMedia(s),
       cnicData,
       isEmailVerified: true,
       isPhoneVerified: true,
@@ -528,7 +545,10 @@ const registerUser = async (req, res) => {
 
   } catch (error) {
     console.error("registerUser error:", error)
-    return res.status(500).json({ message: "Internal Server Error", success: false })
+    return res.status(error.statusCode || 500).json({
+      message: error.statusCode === 400 ? error.message : "Internal Server Error",
+      success: false,
+    })
   }
 }
 
@@ -740,7 +760,7 @@ const getGuestDashboardStats = async (req, res) => {
       BookingModel.countDocuments({ userId, bookingStatus: "confirmed", paymentStatus: "paid", checkOut: { $lt: new Date() } }),
       BookingModel.countDocuments({ userId, bookingStatus: "cancel" }),
       Review.find({ guest: userId }).populate("property", "name type city images").sort({ createdAt: -1 }).limit(3),
-      UserAndHost.findById(userId).select("trustScore isEmailVerified isPhoneVerified cnicImage cnicData"),
+      UserAndHost.findById(userId).select("trustScore isEmailVerified isPhoneVerified cnicImage.frontImage.public_id cnicData.cnicNumber"),
     ])
     const recentBookings = await BookingModel.find({ userId }).populate("propertyId", "name type city country images price").sort({ createdAt: -1 }).limit(3)
     const spendAgg = await BookingModel.aggregate([{ $match: { userId, paymentStatus: "paid" } }, { $group: { _id: null, total: { $sum: "$totalPrice" } } }])
@@ -752,7 +772,7 @@ const getGuestDashboardStats = async (req, res) => {
         trustScore: user?.trustScore || 0,
         isEmailVerified: user?.isEmailVerified || false,
         isPhoneVerified: user?.isPhoneVerified || false,
-        hasIdUploaded: !!user?.cnicImage?.frontImage?.url,
+        hasIdUploaded: !!user?.cnicImage?.frontImage?.public_id,
         cnicVerified: !!user?.cnicData?.cnicNumber,
       },
       recentBookings, myReviews: reviews,
@@ -881,18 +901,16 @@ const deleteAccount = async (req, res) => {
     if (!user) return res.status(404).json({ message: "User not found", success: false })
 
     // Permanently delete sensitive images from Cloudinary
-    const imagePublicIds = []
-    if (user.profileImage?.public_id) imagePublicIds.push(user.profileImage.public_id)
-    if (user.cnicImage?.frontImage?.public_id) imagePublicIds.push(user.cnicImage.frontImage.public_id)
-    if (user.cnicImage?.backImage?.public_id) imagePublicIds.push(user.cnicImage.backImage.public_id)
-    if (user.selfieImage?.public_id) imagePublicIds.push(user.selfieImage.public_id)
-
-    if (imagePublicIds.length > 0) {
-      try {
-        await Promise.all(imagePublicIds.map(id => cloudinary.uploader.destroy(id)))
-      } catch (err) {
-        console.error("Cloudinary cleanup error:", err)
-      }
+    try {
+      await Promise.all([
+        user.profileImage?.public_id ? cloudinary.uploader.destroy(user.profileImage.public_id) : null,
+        destroyKycMedia(user.cnicImage?.frontImage),
+        destroyKycMedia(user.cnicImage?.backImage),
+        destroyKycMedia(user.selfieImage),
+      ]);
+    } catch (err) {
+      console.error('Cloudinary cleanup error:', err);
+      return res.status(503).json({ message: 'Identity image cleanup could not be confirmed. Please try again later.', success: false });
     }
 
     // Cancel upcoming confirmed bookings

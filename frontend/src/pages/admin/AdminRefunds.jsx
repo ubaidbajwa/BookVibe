@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react';
 import axios from 'axios';
 import { getAuthConfig } from '../../utils/authConfig';
 import {
-  Undo2, CheckCircle, XCircle, Clock, Loader2, RefreshCw, ShieldCheck, ImageOff, AlertCircle, X,
+  Undo2, CheckCircle, XCircle, Clock, Loader2, RefreshCw, ShieldCheck, ImageOff, AlertCircle, X, SearchCheck,
 } from 'lucide-react';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
@@ -92,6 +92,24 @@ const AdminRefunds = () => {
       }
     } catch (err) {
       setPageError(err.response?.data?.message || 'Failed to process refund. Please try again.');
+    } finally {
+      setProcessing(null);
+    }
+  };
+
+  const handleReconcile = async (id) => {
+    try {
+      setProcessing(id);
+      const res = await axios.post(
+        `${BASE}/booking/admin/refund/${id}/reconcile`,
+        {},
+        getAuthConfig()
+      );
+      if (res.data.success) {
+        await fetchRefunds();
+      }
+    } catch (err) {
+      setPageError(err.response?.data?.message || 'Refund reconciliation failed. Please review the provider record.');
     } finally {
       setProcessing(null);
     }
@@ -295,20 +313,40 @@ const AdminRefunds = () => {
                       </p>
                     )}
 
+                    {r.refundStatus === 'processing' && (
+                      <div className="p-3 rounded-xl bg-blue-500/5 border border-blue-500/15 mb-3">
+                        <p className="text-[9px] font-bold uppercase tracking-wider text-blue-600 mb-1">
+                          Provider reconciliation
+                        </p>
+                        <p className="text-xs text-[var(--bv-text-muted)]">
+                          {r.stripeRefundStatus ? `Stripe status: ${r.stripeRefundStatus}` : 'Provider status needs review.'}
+                          {r.stripeRefundId ? ` · Refund ID: ${r.stripeRefundId}` : ' · No refund ID stored'}
+                        </p>
+                      </div>
+                    )}
+
                     {actionable && (
                       <div className="flex gap-2 pt-3 border-t border-[var(--bv-divider)]">
-                        <button
-                          onClick={() => handleProcess(r._id, 'completed')}
-                          disabled={processing === r._id}
-                          className="bv-btn-gold text-xs px-4 py-2.5 flex items-center gap-1.5 disabled:opacity-50"
-                        >
-                          {processing === r._id ? (
-                            <Loader2 size={12} className="animate-spin" />
-                          ) : (
-                            <CheckCircle size={12} />
-                          )}
-                          {r.refundStatus === 'processing' ? 'Retry Refund' : 'Process Refund'}
-                        </button>
+                        {r.refundStatus === 'processing' ? (
+                          <button
+                            onClick={() => handleReconcile(r._id)}
+                            disabled={processing === r._id || !r.stripeRefundId}
+                            title={!r.stripeRefundId ? 'No Stripe refund ID is stored for this booking.' : 'Check Stripe and reconcile the stored refund.'}
+                            className="bv-btn-gold text-xs px-4 py-2.5 flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            {processing === r._id ? <Loader2 size={12} className="animate-spin" /> : <SearchCheck size={12} />}
+                            Reconcile refund
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleProcess(r._id, 'completed')}
+                            disabled={processing === r._id}
+                            className="bv-btn-gold text-xs px-4 py-2.5 flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            {processing === r._id ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle size={12} />}
+                            Process refund
+                          </button>
+                        )}
                         <button
                           onClick={() => handleProcess(r._id, 'rejected')}
                           disabled={processing === r._id}

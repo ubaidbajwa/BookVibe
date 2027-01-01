@@ -1,6 +1,6 @@
 # BookVibe
 
-A property-booking platform for Pakistan, built as a final-year project.
+A Pakistan-focused property-booking platform moving from final-year project toward a controlled market pilot.
 
 BookVibe connects guests looking for short- and long-term stays with hosts who
 list rooms, apartments, houses, hotels, and hostels. It handles the full booking
@@ -24,6 +24,7 @@ verification — Google Cloud Vision and AWS Rekognition).
 - [Environment variables](#environment-variables)
 - [API overview](#api-overview)
 - [Project structure](#project-structure)
+- [Documentation](#documentation)
 - [Status and known limitations](#status-and-known-limitations)
 
 ## Architecture
@@ -73,6 +74,22 @@ and sent as an httpOnly cookie; `POST /api/v1/user/refresh` rotates it. Roles
 (`guest`, `host`, `admin`) all live in one `UserAndHost` collection and are
 enforced per route. Admin data routes require a second factor on top of the
 role: a server-verified 6-digit PIN that issues a short-lived gate token.
+
+## Documentation
+
+Start with [AGENTS.md](AGENTS.md) for engineering rules and [docs/status.md](docs/status.md) for the current handoff.
+
+- [Project brief](docs/project.md)
+- [Technical architecture](docs/technical.md)
+- [Security plan](docs/security.md)
+- [Testing strategy](docs/testing.md)
+- [DevOps and launch runbook](docs/devops.md)
+- [Implementation roadmap](docs/task.md)
+- [Decision log](docs/decisions.md)
+- [Production launch plan](docs/bookvibe-production-plan.md)
+- [Payment flow](PAYMENT_FLOW.md)
+- [Docker guide](DOCKER.md)
+- [AWS Face Liveness setup](AWS_FACE_LIVENESS_SETUP.md)
 
 ## Tech stack
 

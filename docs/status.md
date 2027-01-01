@@ -1,0 +1,99 @@
+# BookVibe Project Status
+
+## Current state
+
+Documentation phase is complete for the approved free-pilot direction. P0 security/business-integrity remediation and its unit-test slice are implemented locally; integration verification remains pending.
+
+## Approved operating direction
+
+- Frontend: Netlify Free.
+- Backend: Render Free Docker Web Service.
+- KYC pilot: CNIC OCR plus manual admin review.
+- Database: MongoDB Atlas free development tier.
+- Redis: existing managed Redis free allowance.
+- Images: Cloudinary free allowance.
+- Containers: Docker Hub.
+- Payments: Stripe test mode only.
+
+## Repository evidence
+
+- Local `main` is clean before documentation changes and matches GitHub `main` at commit `4fb1a5b`.
+- Frontend lint passed with 10 React hook dependency warnings.
+- Frontend production build passed with a large liveness bundle warning.
+- Backend JavaScript syntax checks passed.
+- Python verification-service compilation passed.
+- A backend Node test suite exists and currently passes the implemented local slices; external MongoDB/Redis/Stripe/Cloudinary integration tests remain skipped or pending isolated execution.
+- Frontend component/browser tests and Python verification-service tests are still not implemented. GitHub CI workflow now runs backend tests, frontend lint/build and Python dependency/compile checks.
+
+## Files added in this documentation task
+
+- `AGENTS.md`
+- `docs/project.md`
+- `docs/technical.md`
+- `docs/security.md`
+- `docs/testing.md`
+- `docs/devops.md`
+- `docs/task.md`
+- `docs/status.md`
+- `docs/decisions.md`
+
+## Known risks
+
+- Free Render services sleep and have ephemeral filesystems.
+- Backend automated tests and a GitHub CI pipeline now exist; frontend/Python unit-test coverage and Docker scanning remain incomplete.
+- GitHub repository is intentionally public, as approved for this project.
+- A classic branch protection rule now applies to `main`; pull requests, conversation resolution and no-admin-bypass are enabled.
+- The existing `Main Branch Rules` ruleset remains disabled; the classic branch protection rule is the active protection mechanism.
+- `.github/workflows/ci.yml` defines backend, frontend and Python verification jobs; hosted execution is being rerun after the CI environment fix.
+- Secret scanning and push protection are enabled; dependency graph, Dependabot alerts and Dependabot security updates are enabled.
+- Admin MFA and session management remain open. KYC upload MIME/signature/size validation is verified locally; live multipart, provider, legacy-asset and deployment verification remain open. New KYC uploads use authenticated Cloudinary storage.
+- Critical admin, KYC, payment, refund, payout and Stripe webhook actions now have centralized audit coverage; account-security and audit failure-path durability remain open.
+- Backend and frontend dependency audits report zero vulnerabilities after the approved upgrades; hosted CI must confirm the result.
+- The liveness frontend bundle is large.
+- Production payments, KYC and legal/privacy controls are not approved.
+
+## Repository security audit
+
+- [x] Real `.env` files are ignored.
+- [x] All four `.env.example` files remain trackable.
+- [x] Frontend source images are no longer hidden by a broad image ignore rule.
+- [x] Local image dumps, dependencies, build output, logs, credentials and infrastructure state are ignored.
+- [x] Keep the GitHub repository public, as approved.
+- [x] Add active classic protection for the `main` branch.
+- [x] Add required CI checks and pull-request workflow.
+- [x] Confirm secret scanning, push protection and Dependabot in GitHub settings.
+
+## Next handoff
+
+## Slice 0: production audit baseline
+
+Status: `in progress` — P0 remediation implemented locally; runtime verification pending.
+
+- Architecture and security read-only audits are complete.
+- Backend/business-integrity audit is active.
+- Endpoint authorization matrix: not yet accepted.
+- Booking/payment/refund/payout state-transition map: not yet accepted.
+- KYC pilot behavior decision: unresolved; current code still contains face-match/liveness paths while the approved free pilot says OCR plus manual admin review.
+- Threat model and test matrix: findings available, consolidated evidence record pending.
+- Static Slice 0 artifacts created: `docs/authorization-matrix.md`, `docs/state-transitions.md`, `docs/threat-model.md`, `docs/test-matrix.md` and `docs/evidence-log.md`.
+- Previous P0 findings for Redis-down booking locking and weak `ADMIN_PIN` fallback were remediated locally and covered by tests; runtime verification remains pending.
+- P0 remediation completed locally for `ADMIN_PIN`, booking lock fail-closed behavior, lock scope, and KYC private storage/response filtering. See `docs/evidence-log.md` task `P0-SEC-BIZ-001`.
+- No production launch or live payment is authorized; runtime regression tests and legacy KYC asset handling remain open.
+- `P0-TEST-001` and the synthetic parallel-lock slice are passing: 6/6 tests. Guarded real-Redis and MongoDB booking tests are present but skipped here because isolated integration variables are not configured.
+- `P0-TEST-005` is blocked safely: all required integration variables are missing, so no external database/Redis connection was attempted.
+- `P0-SEC-BIZ-002` upload hardening is verified locally: KYC MIME, signature and size validation tests pass before provider upload.
+- KYC deletion now selects the stored Cloudinary delivery type; legacy public asset migration and live deletion verification remain open.
+- KYC upload multipart abuse test passes locally; MIME/signature mismatch and claimed/actual file size mismatch are rejected.
+- Booking creation and availability now validate request IDs, dates and selected options before database calls; the booking test suite covers this slice.
+- Guest, host and admin refund transitions now use conditional updates; uncertain Stripe outcomes remain in `processing` for manual reconciliation.
+- New host/admin Stripe refund responses persist provider tracking fields. Admin reconciliation endpoint now verifies stored-ID refunds and conditionally approves matching successes; historical missing-ID recovery and live verification remain pending.
+- Admin refund screen now calls reconciliation for processing refunds, shows provider status/refund ID, disables reconciliation when no ID exists, and handles loading/errors.
+- Booking creation now requires an `Idempotency-Key`, stores it with the user, and reuses an existing booking/session on safe retries.
+- Cash commission debt and payout creation now write idempotent append-only ledger entries for later reconciliation.
+- Cash payment confirmation now commits booking paid state, host debt and commission ledger entry in one MongoDB transaction.
+- Payout creation now commits payout record, source booking claim, debt settlement and payout ledger entry in one MongoDB transaction.
+- Booking lifecycle cron jobs now retry transient failures and persist final failures for operational review.
+- `P1-AUDIT-001` now provides an immutable audit-event model/helper with allowlisted metadata and idempotent event keys; KYC decisions, cash confirmation, refund decisions and payout lifecycle events are covered locally. Audit writes are currently synchronous and runtime failure/retry behavior remains a launch gate.
+
+No public launch or live payment should happen before the launch gates in `docs/devops.md` pass.
+

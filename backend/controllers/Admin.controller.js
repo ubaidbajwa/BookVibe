@@ -11,6 +11,33 @@ import cloudinary from "../middlewares/cloudinary.js";
 import { notifyUser } from "../utils/notificationHelper.js";
 import notificationService from "../services/notification.service.js";
 import { sendRejectionEmail } from "../middlewares/Emails/UserRegisterEmail.js";
+import { isValidAdminPin } from '../utils/adminPin.js';
+import { destroyKycMedia } from '../utils/privateMedia.js';
+import AuditEvent from '../models/AuditEventModel.js';
+import { recordAuditEvent, requestAuditContext } from '../utils/auditEvent.js';
+
+const auditAdminAction = async (req, { action, targetType, targetId, metadata = {} }, auditModel = AuditEvent) => {
+  const context = requestAuditContext(req);
+  const requestId = context.requestId || crypto.randomUUID();
+
+  try {
+    await recordAuditEvent(auditModel, {
+      eventKey: `admin:${action}:${targetType}:${String(targetId)}:${requestId}`,
+      action,
+      actorId: context.actorId,
+      actorRole: context.actorRole,
+      targetType,
+      targetId,
+      requestId,
+      result: 'success',
+      metadata,
+    });
+  } catch (error) {
+    // Audit persistence must not change the outcome of an already-completed
+    // admin mutation. Keep the error operationally visible without logging data.
+    console.error('[AuditEvent] admin action recording failed:', error.message);
+  }
+};
 
 // --- Dashboard Stats ---
 
@@ -280,6 +307,13 @@ const verifyHost = async (req, res) => {
         .catch((e) => console.error('[Email] Rejection email failed:', e.message));
     }
 
+    await auditAdminAction(req, {
+      action: `admin.user.verification.${status}`,
+      targetType: 'user',
+      targetId: host._id,
+      metadata: { status },
+    });
+
     res.json({
       success: true,
       message: `User ${status}`,
@@ -330,6 +364,13 @@ const blockUser = async (req, res) => {
       severity: 'danger',
     });
 
+    await auditAdminAction(req, {
+      action: 'admin.user.blocked',
+      targetType: 'user',
+      targetId: user._id,
+      metadata: { status: 'blocked' },
+    });
+
     res.json({
       success: true,
       message: `${user.username} blocked`,
@@ -365,6 +406,13 @@ const unblockUser = async (req, res) => {
     if (!user) return res.status(404).json({
       success: false,
       message: 'User not found'
+    });
+
+    await auditAdminAction(req, {
+      action: 'admin.user.unblocked',
+      targetType: 'user',
+      targetId: user._id,
+      metadata: { status: 'unblocked' },
     });
 
     res.json({
@@ -433,6 +481,13 @@ const verifyProperty = async (req, res) => {
       link: `/property/${property.type?.toLowerCase()}/${property._id}`,
     });
 
+    await auditAdminAction(req, {
+      action: `admin.property.verification.${status}`,
+      targetType: 'property',
+      targetId: property._id,
+      metadata: { status },
+    });
+
     res.json({
       success: true,
       message: `Property ${status}`,
@@ -470,18 +525,16 @@ const adminDeleteUser = async (req, res) => {
     });
 
     // Permanently delete sensitive images from Cloudinary
-    const imagePublicIds = []
-    if (user.profileImage?.public_id) imagePublicIds.push(user.profileImage.public_id)
-    if (user.cnicImage?.frontImage?.public_id) imagePublicIds.push(user.cnicImage.frontImage.public_id)
-    if (user.cnicImage?.backImage?.public_id) imagePublicIds.push(user.cnicImage.backImage.public_id)
-    if (user.selfieImage?.public_id) imagePublicIds.push(user.selfieImage.public_id)
-
-    if (imagePublicIds.length > 0) {
-      try {
-        await Promise.all(imagePublicIds.map(id => cloudinary.uploader.destroy(id)))
-      } catch (err) {
-        console.error("Cloudinary cleanup error:", err)
-      }
+    try {
+      await Promise.all([
+        user.profileImage?.public_id ? cloudinary.uploader.destroy(user.profileImage.public_id) : null,
+        destroyKycMedia(user.cnicImage?.frontImage),
+        destroyKycMedia(user.cnicImage?.backImage),
+        destroyKycMedia(user.selfieImage),
+      ]);
+    } catch (err) {
+      console.error('Cloudinary cleanup error:', err);
+      return res.status(503).json({ success: false, message: 'Identity image cleanup could not be confirmed. Please retry.' });
     }
 
     // Cancel future bookings
@@ -500,6 +553,13 @@ const adminDeleteUser = async (req, res) => {
 
     // Permanently remove user from database
     await UserAndHost.findByIdAndDelete(user._id);
+
+    await auditAdminAction(req, {
+      action: 'admin.user.deleted',
+      targetType: 'user',
+      targetId: user._id,
+      metadata: { status: 'deleted' },
+    });
 
     res.json({
       success: true,
@@ -700,8 +760,11 @@ const blockAndBlacklistUser = async (offender, { reason, complaintId, adminId } 
  * @type {Array<Object>}
  */
 const ADMIN_COMPLAINT_DETAIL_POPULATE = [
-  { path: 'complainant', select: 'username email phone profileImage role cnicImage selfieImage cnicData' },
-  { path: 'against', select: 'username email phone profileImage role isBlocked cnicImage selfieImage cnicData' },
+  // Complaint reviewers do not need identity documents. Keep KYC assets out of
+  // this broad admin response; the dedicated KYC queue creates short-lived
+  // review URLs only when identity review is actually required.
+  { path: 'complainant', select: 'username email phone profileImage role' },
+  { path: 'against', select: 'username email phone profileImage role isBlocked' },
   { path: 'property', select: 'name type city images' },
   {
     path: 'booking',
@@ -1021,6 +1084,13 @@ const addBlacklistEntry = async (req, res) => {
       await UserAndHost.updateMany({ $or: orConds }, { isBlocked: true });
     }
 
+    await auditAdminAction(req, {
+      action: 'admin.blacklist.created',
+      targetType: 'blacklist_entry',
+      targetId: entry._id,
+      metadata: { status: 'created' },
+    });
+
     res.status(201).json({ success: true, message: 'Added to blacklist', entry });
   } catch (error) {
     if (error.code === 11000) {
@@ -1040,6 +1110,13 @@ const removeBlacklistEntry = async (req, res) => {
   try {
     const entry = await Blacklist.findByIdAndDelete(req.params.id);
     if (!entry) return res.status(404).json({ success: false, message: 'Entry not found' });
+
+    await auditAdminAction(req, {
+      action: 'admin.blacklist.removed',
+      targetType: 'blacklist_entry',
+      targetId: entry._id,
+      metadata: { status: 'removed' },
+    });
     res.json({ success: true, message: 'Blacklist entry removed' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1071,7 +1148,13 @@ const verifyAdminPin = async (req, res) => {
       message: 'Access denied'
     });
 
-    const correctPin = (process.env.ADMIN_PIN || '000000').toString();
+    const correctPin = String(process.env.ADMIN_PIN || '');
+    if (!isValidAdminPin(correctPin)) {
+      return res.status(503).json({
+        success: false,
+        message: 'Admin security configuration is unavailable',
+      });
+    }
     const submittedPin = pin.toString();
 
     // MED-6 fix: use constant-time comparison to prevent timing-based PIN enumeration.
@@ -1130,4 +1213,5 @@ export {
   removeBlacklistEntry,
   verifyAdminPin,
   verifyProperty,
+  auditAdminAction,
 };
