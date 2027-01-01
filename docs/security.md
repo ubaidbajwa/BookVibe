@@ -17,6 +17,7 @@ The review baseline is OWASP Top 10 2025, with special attention to broken acces
 - Redis-backed booking lock that fails closed when Redis is missing/unavailable; Stripe calls run outside the reservation critical section.
 - `ADMIN_PIN` validation that refuses startup and admin verification when the configured PIN is missing or weak.
 - New KYC uploads use authenticated Cloudinary storage; regular profiles and broad complaint responses exclude KYC documents.
+- The free pilot defaults to OCR plus manual review. Biometric routes fail closed unless the backend explicitly runs with `KYC_MODE=biometric`; the frontend mode is only a UI hint and is never trusted for authorization.
 - Verification-service internal shared key.
 - Environment examples and ignored real environment files.
 

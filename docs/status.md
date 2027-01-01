@@ -68,13 +68,13 @@ Documentation phase is complete for the approved free-pilot direction and has be
 
 ## Slice 0: production audit baseline
 
-Status: `in progress` — local remediation and hosted CI are verified; isolated runtime/provider verification and the KYC pilot boundary remain open.
+Status: `in progress` — local remediation, hosted CI and the KYC pilot boundary are verified; isolated runtime/provider verification remains open.
 
 - Architecture and security read-only audits are complete.
 - Backend/business-integrity audit is active.
 - Endpoint authorization matrix: not yet accepted.
 - Booking/payment/refund/payout state-transition map: not yet accepted.
-- KYC pilot behavior decision: approved as OCR plus manual admin review, but the current code still exposes face-match/liveness paths; `SEC-KYC-PILOT-001` is the next implementation slice.
+- KYC pilot behavior decision: approved as OCR plus manual admin review and enforced by `KYC_MODE=ocr_manual`; biometric mode remains an explicitly gated capability.
 - Threat model and test matrix: findings available, consolidated evidence record pending.
 - Static Slice 0 artifacts created: `docs/authorization-matrix.md`, `docs/state-transitions.md`, `docs/threat-model.md`, `docs/test-matrix.md` and `docs/evidence-log.md`.
 - Previous P0 findings for Redis-down booking locking and weak `ADMIN_PIN` fallback were remediated locally and covered by tests; runtime verification remains pending.
@@ -95,6 +95,8 @@ Status: `in progress` — local remediation and hosted CI are verified; isolated
 - Payout creation now commits payout record, source booking claim, debt settlement and payout ledger entry in one MongoDB transaction.
 - Booking lifecycle cron jobs now retry transient failures and persist final failures for operational review.
 - `P1-AUDIT-001` now provides an immutable audit-event model/helper with allowlisted metadata and idempotent event keys; KYC decisions, cash confirmation, refund decisions and payout lifecycle events are covered locally. Audit writes are currently synchronous and runtime failure/retry behavior remains a launch gate.
+
+- `SEC-KYC-PILOT-001` now defaults backend and frontend to OCR + manual review, blocks biometric verification routes/providers in pilot mode, and queues registration/resubmission for admin review. KYC mode tests pass locally.
 
 No public launch or live payment should happen before the launch gates in `docs/devops.md` pass.
 

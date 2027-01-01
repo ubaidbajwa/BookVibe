@@ -16,7 +16,7 @@
 - [x] Record upload validation and provider-permission risks.
 - [ ] Review MongoDB indexes with real query plans in a safe environment.
 - [ ] Accept Slice 0 after the coordinator reviews evidence and the product resolves the KYC pilot conflict.
-- [ ] Enforce the approved OCR + manual-review KYC pilot boundary (`SEC-KYC-PILOT-001`).
+- [x] Enforce the approved OCR + manual-review KYC pilot boundary (`SEC-KYC-PILOT-001`).
 
 ## Phase 3: Reliability and business integrity
 
@@ -66,10 +66,9 @@
 
 ## Next execution order
 
-1. `SEC-KYC-PILOT-001` — make OCR + manual admin review the explicit free-pilot boundary and disable biometric/provider paths in pilot mode.
-2. `P1-STRIPE-001` — add explicit payment/refund transitions, webhook recovery and fake-provider tests.
-3. `P0-TEST-005` — run the guarded MongoDB/Redis harness only against a dedicated isolated environment.
-4. `DEVOPS-DOCKER-001` — verify local images, add Docker CI scanning and capture smoke evidence when Docker is available.
+1. `P1-STRIPE-001` — add explicit payment/refund transitions, webhook recovery and fake-provider tests.
+2. `P0-TEST-005` — run the guarded MongoDB/Redis harness only against a dedicated isolated environment.
+3. `DEVOPS-DOCKER-001` — verify local images, add Docker CI scanning and capture smoke evidence when Docker is available.
 
 ## Phase 5: Security and launch hardening
 

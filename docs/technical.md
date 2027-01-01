@@ -42,7 +42,7 @@ The Stripe webhook must stay before `express.json()`.
 
 ### Verification service
 
-FastAPI handles CNIC OCR, face matching and liveness provider calls. It is an internal service called by the backend with a shared internal key. It must not be directly exposed to browsers. The free pilot may use OCR plus manual review while production liveness remains an explicit feature flag and cost decision.
+FastAPI handles CNIC OCR, face matching and liveness provider calls. It is an internal service called by the backend with a shared internal key. It must not be directly exposed to browsers. `KYC_MODE=ocr_manual` is the safe free-pilot boundary: biometric routes and provider calls are disabled unless `KYC_MODE=biometric` is explicitly approved.
 
 ## Data ownership
 

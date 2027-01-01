@@ -28,6 +28,12 @@ Decision: Use CNIC OCR plus manual admin review for the free pilot.
 
 Reason: A homemade browser blink or movement check would create false security claims. AWS Face Liveness remains the production option when cost and privacy controls are approved.
 
+## D-007: Enforce OCR/manual KYC pilot boundary
+
+Decision: Use `KYC_MODE=ocr_manual` by default for the free pilot. Registration and resubmission run OCR, store the submitted private documents and queue the account for manual admin review. Face-match and liveness routes/providers are disabled unless `KYC_MODE=biometric` is explicitly approved.
+
+Reason: This keeps the approved free pilot within its cost and privacy boundary and prevents an accidental browser/provider biometric flow from being treated as production identity assurance.
+
 ## D-005: Stripe test mode
 
 Decision: Keep Stripe in test mode during the free pilot.

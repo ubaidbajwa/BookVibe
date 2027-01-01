@@ -29,6 +29,7 @@ import { notifyAdmin } from "../utils/notificationHelper.js"
 import { sendContactEmail } from "../middlewares/Emails/ContactEmail.js"
 import { getPrivateMediaUrl, toStoredPrivateMedia, destroyKycMedia } from "../utils/privateMedia.js"
 import { validateImageUpload } from "../utils/validateImageUpload.js"
+import { isOcrManualKyc } from "../utils/kycMode.js"
 
 /* ── Helpers ──────────────────────────────────────────────── */
 
@@ -263,7 +264,8 @@ const registerUser = async (req, res) => {
       type: 'authenticated',
       access_mode: 'authenticated',
     }
-    const livenessSessionId = req.body?.livenessSessionId || null
+    const ocrManualKyc = isOcrManualKyc()
+    const livenessSessionId = ocrManualKyc ? null : (req.body?.livenessSessionId || null)
 
     // Upload the CNIC images first (always sourced from the client's files).
     const [f, b] = await Promise.all([
@@ -341,27 +343,29 @@ const registerUser = async (req, res) => {
     try { ocrBackResult = await verifyCnic({ image_url: backPrivateUrl }) }
     catch { /* non-critical — front CNIC is primary */ }
 
-    try { faceMatchResult = await verifyFaceMatch({ selfie_url: selfiePrivateUrl, cnic_url: frontPrivateUrl }) }
-    catch (e) {
-      if (role !== 'host') {
-        // Guests need face match to auto-verify — service down is a hard blocker
-        await Promise.all([
-          destroyKycMedia(toStoredPrivateMedia(f)),
-          destroyKycMedia(toStoredPrivateMedia(b)),
-          destroyKycMedia(toStoredPrivateMedia(s)),
-        ])
-        return res.status(503).json({
-          message: "Face matching service is unavailable. Please try again in a few minutes.",
-          success: false,
-        })
+    if (!ocrManualKyc) {
+      try { faceMatchResult = await verifyFaceMatch({ selfie_url: selfiePrivateUrl, cnic_url: frontPrivateUrl }) }
+      catch (e) {
+        if (role !== 'host') {
+          // Guests need face match to auto-verify — service down is a hard blocker
+          await Promise.all([
+            destroyKycMedia(toStoredPrivateMedia(f)),
+            destroyKycMedia(toStoredPrivateMedia(b)),
+            destroyKycMedia(toStoredPrivateMedia(s)),
+          ])
+          return res.status(503).json({
+            message: "Face matching service is unavailable. Please try again in a few minutes.",
+            success: false,
+          })
+        }
+        // Hosts go to admin review regardless — service being down is non-critical
       }
-      // Hosts go to admin review regardless — service being down is non-critical
     }
 
     /* ─── ENFORCE FACE MATCH DECISION ─── */
     // For hosts when face match service was down (null result), default to manual_review
     // so they still get created and go to admin queue instead of being hard-rejected
-    const faceDecision = faceMatchResult?.decision ?? (role === 'host' ? 'manual_review' : 'rejected')
+    const faceDecision = ocrManualKyc ? 'manual_review' : (faceMatchResult?.decision ?? (role === 'host' ? 'manual_review' : 'rejected'))
     const faceConfidence = Number(faceMatchResult?.confidence || 0)
 
     // Hard reject — selfie clearly doesn't match CNIC photo
@@ -461,8 +465,10 @@ const registerUser = async (req, res) => {
       expiryDate:    ocrFront.expiry_date    || ocrBack.expiry_date    || null,
       gender:        ocrFront.gender         || ocrBack.gender         || null,
       confidence:    ocrFront.confidence     || ocrBack.confidence     || null,
-      faceMatchScore: faceConfidence || null,
-      livenessScore:  livenessConfidence || null,
+      ...(ocrManualKyc ? {} : {
+        faceMatchScore: faceConfidence || null,
+        livenessScore: livenessConfidence || null,
+      }),
       verifiedAt: new Date(),
     }
 
@@ -472,7 +478,7 @@ const registerUser = async (req, res) => {
     let rejectedReason = null;
     let kycAiAttempts = 0;
 
-    if (role === "host") {
+    if (ocrManualKyc || role === "host") {
       // Hosts always require admin review regardless of AI result
       finalStatus = "pending";
     } else {

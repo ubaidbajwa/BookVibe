@@ -20,6 +20,7 @@ import {
 import {
   isAuthenticated
 } from '../middlewares/authMiddleware.js';
+import { requireBiometricKyc } from '../utils/kycMode.js';
 
 const router = express.Router();
 
@@ -51,25 +52,25 @@ router.post('/cnic-ocr', publicVerifyLimit, previewCnicOcr);
  * @route POST /api/verify/face-match
  * @desc Face match preview (Selfie vs CNIC) (Rate-limited).
  */
-router.post('/face-match', publicVerifyLimit, previewFaceMatch);
+router.post('/face-match', publicVerifyLimit, requireBiometricKyc, previewFaceMatch);
 
 /**
  * @route POST /api/verify/liveness
  * @desc Liveness check preview (Rate-limited).
  */
-router.post('/liveness', publicVerifyLimit, previewLiveness);
+router.post('/liveness', publicVerifyLimit, requireBiometricKyc, previewLiveness);
 
 /**
  * @route POST /api/verify/liveness/session
  * @desc Create an AWS Face Liveness session (Rate-limited).
  */
-router.post('/liveness/session', publicVerifyLimit, startLivenessSession);
+router.post('/liveness/session', publicVerifyLimit, requireBiometricKyc, startLivenessSession);
 
 /**
  * @route POST /api/verify/liveness/session-result
  * @desc Fetch the result of a completed Face Liveness session (Rate-limited).
  */
-router.post('/liveness/session-result', publicVerifyLimit, getLivenessResult);
+router.post('/liveness/session-result', publicVerifyLimit, requireBiometricKyc, getLivenessResult);
 
 // ─── AUTHENTICATED VERIFICATION ROUTES ───────────────────────────────────────
 
@@ -83,19 +84,19 @@ router.post('/cnic/extract', isAuthenticated, extractCnicData);
  * @route POST /api/verify/face/match
  * @desc Perform face matching for an authenticated user.
  */
-router.post('/face/match', isAuthenticated, matchFace);
+router.post('/face/match', isAuthenticated, requireBiometricKyc, matchFace);
 
 /**
  * @route POST /api/verify/liveness/check
  * @desc Perform liveness check for an authenticated user.
  */
-router.post('/liveness/check', isAuthenticated, checkLiveness);
+router.post('/liveness/check', isAuthenticated, requireBiometricKyc, checkLiveness);
 
 /**
  * @route POST /api/verify/kyc/full
  * @desc Execute the full KYC verification pipeline.
  */
-router.post('/kyc/full', isAuthenticated, fullKycVerification);
+router.post('/kyc/full', isAuthenticated, requireBiometricKyc, fullKycVerification);
 
 /**
  * @route POST /api/verify/resubmit

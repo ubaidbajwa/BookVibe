@@ -9,6 +9,7 @@ import { getPrivateMediaUrl } from "../utils/privateMedia.js";
 import AuditEvent from '../models/AuditEventModel.js';
 import { recordAuditEvent, requestAuditContext } from '../utils/auditEvent.js';
 import { maskValue } from '../utils/paymentInfoView.js';
+import { isOcrManualKyc } from '../utils/kycMode.js';
 
 // --- KYC Management ---
 
@@ -48,8 +49,10 @@ export const getKycQueue = async (req, res) => {
           fullName: cnicData?.fullName,
           cnicNumber: maskValue(cnicData?.cnicNumber),
           confidence: cnicData?.confidence,
-          faceMatchScore: cnicData?.faceMatchScore,
-          livenessScore: cnicData?.livenessScore,
+          ...(isOcrManualKyc() ? {} : {
+            faceMatchScore: cnicData?.faceMatchScore,
+            livenessScore: cnicData?.livenessScore,
+          }),
         },
         kycDocuments: {
           frontUrl: getPrivateMediaUrl(cnicImage?.frontImage),

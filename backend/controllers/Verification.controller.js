@@ -13,6 +13,7 @@ import {
 } from './User.controller.js';
 import { getPrivateMediaUrl, toStoredPrivateMedia, destroyKycMedia } from '../utils/privateMedia.js';
 import { validateImageUpload } from '../utils/validateImageUpload.js';
+import { isOcrManualKyc } from '../utils/kycMode.js';
 
 /* ═══════════════════════════════════════════════════════
    HELPERS
@@ -880,7 +881,8 @@ const resubmitVerification = async (req, res) => {
        client-uploaded file, so a rejected user cannot script a resubmit with a
        static photo. We re-verify the session server-side and use AWS's own
        reference frame as the selfie when the session is a real live capture. */
-    const livenessSessionId = req.body?.livenessSessionId || null;
+    const ocrManualKyc = isOcrManualKyc();
+    const livenessSessionId = ocrManualKyc ? null : (req.body?.livenessSessionId || null);
     let livenessVerified = false;
     let livenessConfidence = 0;
     let awsSelfieBase64 = null;
@@ -917,7 +919,7 @@ const resubmitVerification = async (req, res) => {
     // Run OCR + face match in parallel (liveness already validated above)
     const [ocrSettled, faceSettled] = await Promise.allSettled([
       verifyCnic({ image_url: getPrivateMediaUrl({ ...uploadedFront, storageType: 'authenticated' }) }),
-      verifyFaceMatch({
+      ocrManualKyc ? Promise.resolve({ success: true, decision: 'manual_review' }) : verifyFaceMatch({
         selfie_url: getPrivateMediaUrl({ ...uploadedSelfie, storageType: 'authenticated' }),
         cnic_url: getPrivateMediaUrl({ ...uploadedFront, storageType: 'authenticated' }),
       }),
@@ -948,10 +950,12 @@ const resubmitVerification = async (req, res) => {
       };
     }
 
-    if (faceSettled.status === 'fulfilled') {
+    if (faceSettled.status === 'fulfilled' && !ocrManualKyc) {
       user.cnicData = { ...user.cnicData, faceMatchScore: faceSettled.value?.confidence ?? 0 };
     }
-    user.cnicData = { ...user.cnicData, livenessScore: livenessConfidence || 0 };
+    if (!ocrManualKyc) {
+      user.cnicData = { ...user.cnicData, livenessScore: livenessConfidence || 0 };
+    }
 
     user.markModified('cnicData');
     user.rejectedReason = undefined;
@@ -960,7 +964,7 @@ const resubmitVerification = async (req, res) => {
     const MAX_GUEST_AI_ATTEMPTS = 5;
     const isHost = user.role === 'host';
 
-    if (isHost) {
+    if (ocrManualKyc || isHost) {
       // Hosts always go to admin review after resubmission
       user.isVerified = 'pending';
     } else {

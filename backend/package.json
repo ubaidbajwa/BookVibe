@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node index.js",
-    "test": "node --test test/p0-security.test.js test/p0-integration.test.js test/p0-booking-mongo.integration.test.js test/p0-upload-validation.test.js test/booking-request.test.js test/refund-transitions.test.js test/idempotency.test.js test/financial-ledger.test.js test/retryable-job.test.js test/audit-event.test.js test/request-id.test.js test/stripe-webhook-audit.test.js test/payment-info-view.test.js test/admin-audit.test.js test/audit-query.test.js"
+    "test": "node --test test/p0-security.test.js test/p0-integration.test.js test/p0-booking-mongo.integration.test.js test/p0-upload-validation.test.js test/booking-request.test.js test/refund-transitions.test.js test/idempotency.test.js test/financial-ledger.test.js test/retryable-job.test.js test/audit-event.test.js test/request-id.test.js test/stripe-webhook-audit.test.js test/payment-info-view.test.js test/admin-audit.test.js test/audit-query.test.js test/kyc-mode.test.js"
   },
   "keywords": [],
   "author": "",

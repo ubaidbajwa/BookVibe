@@ -20,7 +20,7 @@ Guests need a more trusted way to find local accommodation with clear prices, id
 - Guest and host dashboards with role-protected routes.
 - Stripe Checkout, signed webhooks, cash-on-arrival and host commission tracking.
 - Booking availability checks and Redis-backed property locking.
-- CNIC OCR, face matching and AWS Face Liveness integration for verification.
+- CNIC OCR with a manual admin review pilot; biometric face matching and AWS Face Liveness remain separately gated capabilities.
 - Reviews, wishlists, complaints, food menus/orders, emergency SOS and concierge services.
 - Socket.IO notifications, Web Push, transactional email and scheduled admin digest.
 - Docker Compose topology for frontend, backend and verification service.
@@ -31,7 +31,7 @@ The immediate target is a free staging/demo and invited pilot, not an unrestrict
 
 - Frontend: Netlify Free.
 - Backend: Render Free Docker service.
-- KYC: CNIC OCR plus manual admin review for the free pilot.
+- KYC: `KYC_MODE=ocr_manual` is the safe default for the free pilot; biometric mode requires explicit privacy, cost and security approval.
 - Database: MongoDB Atlas free development tier.
 - Payments: Stripe test mode only.
 - Docker images: Docker Hub.

@@ -325,3 +325,12 @@ Copy this section for every bounded task.
 - Decision: Next implementation slice is `SEC-KYC-PILOT-001`; next DevOps slice is `DEVOPS-DOCKER-001` after Docker becomes available.
 - Remaining risks: Isolated MongoDB/Redis/provider verification, Python/frontend tests, Docker scanning, KYC pilot enforcement and staging smoke evidence remain open.
 
+### Task ID: SEC-KYC-PILOT-001
+
+- Task title: Enforce OCR + manual-review KYC pilot boundary
+- Result: `verified locally`
+- Files changed: `backend/utils/kycMode.js`, verification routes/controllers, user registration flow, admin KYC DTO, frontend signup mode/configuration and KYC documentation.
+- Behavior: `ocr_manual` is the safe default. Biometric public/authenticated routes return a non-success disabled response, registration and resubmission skip face/liveness provider calls and remain pending for manual review, and admin queue responses omit biometric scores in pilot mode. Frontend uses a normal selfie upload and does not render liveness/face-match controls in pilot mode.
+- Evidence: backend syntax checks passed; backend suite reported 49 tests, 47 passed, 0 failed and 2 guarded integration tests skipped; KYC mode tests cover safe default, explicit biometric mode and invalid-mode fail-closed behavior; frontend lint passed with 0 errors and 10 existing warnings; frontend build passed.
+- Limit: Live multipart/admin authorization/provider behavior and staging verification remain pending. `KYC_MODE=biometric` is not approved for the free pilot.
+

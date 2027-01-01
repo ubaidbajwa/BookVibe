@@ -23,6 +23,8 @@ const LivenessCheck = lazy(() => import('../components/LivenessCheck'))
 // ==========================================
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1'
+const KYC_MODE = import.meta.env.VITE_KYC_MODE || 'ocr_manual'
+const BIOMETRIC_KYC_ENABLED = KYC_MODE === 'biometric'
 const OTP_LEN = 6
 const SIGNUP_STORAGE_KEY = 'bookvibe_signup_progress'
 
@@ -877,7 +879,7 @@ const Signup = () => {
             }
 
             if (code === 'PROVIDER_NOT_CONFIGURED' || e.response?.status === 503) {
-                if (role === 'guest') {
+                if (role === 'guest' && BIOMETRIC_KYC_ENABLED) {
                     setVerifyError('Verification service is not configured. Add real API credentials in .env file.')
                     setVerifying(false)
                     setVerifyDone(true)
@@ -885,6 +887,20 @@ const Signup = () => {
                 }
                 // Host: continue without OCR — admin will review uploaded images manually
             }
+        }
+
+        // The free pilot deliberately stops at OCR and queues every submission
+        // for admin review. No biometric provider is called in this mode.
+        if (!BIOMETRIC_KYC_ENABLED) {
+            setFaceDecision('manual_review')
+            setOverallPass(true)
+            setHostWillSubmitToAdmin(true)
+            setVerifyDone(true)
+            setVerifying(false)
+            setTimeout(() => {
+                return handleFinalRegistration(ocrResult, '')
+            }, 700)
+            return
         }
 
         // --- Step 2: Liveness ---
@@ -989,8 +1005,10 @@ const Signup = () => {
                     fullName: ocrResult.fullName,
                     dateOfBirth: ocrResult.dateOfBirth,
                     confidence: ocrResult.confidence,
-                    faceMatchScore: faceScore,
-                    livenessScore: livenessConfidence ?? 0
+                    ...(BIOMETRIC_KYC_ENABLED ? {
+                        faceMatchScore: faceScore,
+                        livenessScore: livenessConfidence ?? 0,
+                    } : {}),
                 }
                 fd.append('cnicData', JSON.stringify(cnicData))
             }
@@ -1399,7 +1417,17 @@ const Signup = () => {
                                             Live Selfie <span className="text-[var(--bv-danger)]">*</span>
                                         </label>
                                         {
-                                            selfiePrev ? (
+                                            !BIOMETRIC_KYC_ENABLED ? (
+                                                <ImageUploadBox
+                                                    label="Selfie for manual review"
+                                                    image={selfieImg}
+                                                    setImage={setSelfieImg}
+                                                    preview={selfiePrev}
+                                                    required
+                                                    hint="A clear selfie is reviewed manually during the free pilot."
+                                                    accept="image/jpeg,image/jpg,image/png,image/webp"
+                                                />
+                                            ) : selfiePrev ? (
                                                 <div className="relative rounded-xl overflow-hidden border border-emerald-500/30">
                                                     <img src={selfiePrev} alt="" className="w-full h-40 object-cover" />
                                                     <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/90 text-white text-xs rounded-lg">
@@ -1497,7 +1525,9 @@ const Signup = () => {
                                         </h2>
                                         {
                                             verifying && (
-                                                <p className="text-[var(--bv-text-muted)] text-sm mt-1.5">Running OCR, liveness & face match. Up to 30s.</p>
+                                                <p className="text-[var(--bv-text-muted)] text-sm mt-1.5">
+                                                    {BIOMETRIC_KYC_ENABLED ? 'Running OCR, liveness & face match. Up to 30s.' : 'Running CNIC OCR. Your documents will be reviewed manually.'}
+                                                </p>
                                             )
                                         }
                                     </div>
@@ -1516,32 +1546,22 @@ const Signup = () => {
                                                 )
                                             }
                                         />
-                                        <VerifyRow
-                                            label="Liveness Detection"
-                                            status={livenessStatus}
-                                            value={
-                                                livenessStatus === 'pass' ? (
-                                                    'Real person confirmed'
-                                                ) : livenessStatus === 'fail' ? (
-                                                    'Could not confirm'
-                                                ) : (
-                                                    ''
-                                                )
-                                            }
-                                        />
-                                        <VerifyRow
-                                            label="Face Match"
-                                            status={faceStatus}
-                                            value={
-                                                faceStatus === 'pass' ? (
-                                                    `Match confirmed${faceScore !== null ? ` — ${faceScore}%` : ''}`
-                                                ) : faceStatus === 'fail' ? (
-                                                    faceDecision === 'manual_review' ? 'Manual review required' : `No match${faceScore !== null ? ` — ${faceScore}%` : ''}`
-                                                ) : (
-                                                    ''
-                                                )
-                                            }
-                                        />
+                                        {BIOMETRIC_KYC_ENABLED && <>
+                                            <VerifyRow
+                                                label="Liveness Detection"
+                                                status={livenessStatus}
+                                                value={livenessStatus === 'pass' ? 'Real person confirmed' : livenessStatus === 'fail' ? 'Could not confirm' : ''}
+                                            />
+                                            <VerifyRow
+                                                label="Face Match"
+                                                status={faceStatus}
+                                                value={faceStatus === 'pass'
+                                                    ? `Match confirmed${faceScore !== null ? ` — ${faceScore}%` : ''}`
+                                                    : faceStatus === 'fail'
+                                                        ? (faceDecision === 'manual_review' ? 'Manual review required' : `No match${faceScore !== null ? ` — ${faceScore}%` : ''}`)
+                                                        : ''}
+                                            />
+                                        </>}
                                     </div>
                                     {
                                         ocrStatus === 'pass' && ocrData && (
