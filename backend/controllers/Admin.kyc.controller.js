@@ -5,6 +5,10 @@ import {
   notifyUser
 } from "../utils/notificationHelper.js";
 import { sendRejectionEmail } from "../middlewares/Emails/UserRegisterEmail.js";
+import { getPrivateMediaUrl } from "../utils/privateMedia.js";
+import AuditEvent from '../models/AuditEventModel.js';
+import { recordAuditEvent, requestAuditContext } from '../utils/auditEvent.js';
+import { maskValue } from '../utils/paymentInfoView.js';
 
 // --- KYC Management ---
 
@@ -23,14 +27,40 @@ export const getKycQueue = async (req, res) => {
     const baseQuery = {
       isVerified: 'pending',
       isDeleted: false,
-      'cnicImage.frontImage.url': { $exists: true, $ne: null },
+      'cnicImage.frontImage.public_id': { $exists: true, $ne: null },
     };
     const selectFields = 'username email role profileImage cnicData cnicImage selfieImage createdAt kycAiAttempts';
 
-    const [hosts, guests] = await Promise.all([
+    const [hostDocs, guestDocs] = await Promise.all([
       UserAndHost.find({ ...baseQuery, role: 'host' }).select(selectFields).sort({ createdAt: -1 }),
       UserAndHost.find({ ...baseQuery, role: 'guest' }).select(selectFields).sort({ createdAt: -1 }),
     ]);
+
+    // KYC image delivery URLs are generated only for the admin review response,
+    // expire quickly, and are never returned from the regular user profile APIs.
+    const toKycView = (user) => {
+      const plain = user.toObject ? user.toObject() : user;
+      const { cnicImage, selfieImage, cnicData, ...safeUser } = plain;
+
+      return {
+        ...safeUser,
+        cnicData: {
+          fullName: cnicData?.fullName,
+          cnicNumber: maskValue(cnicData?.cnicNumber),
+          confidence: cnicData?.confidence,
+          faceMatchScore: cnicData?.faceMatchScore,
+          livenessScore: cnicData?.livenessScore,
+        },
+        kycDocuments: {
+          frontUrl: getPrivateMediaUrl(cnicImage?.frontImage),
+          backUrl: getPrivateMediaUrl(cnicImage?.backImage),
+          selfieUrl: getPrivateMediaUrl(selfieImage),
+        },
+      };
+    };
+
+    const hosts = hostDocs.map(toKycView);
+    const guests = guestDocs.map(toKycView);
 
     res.json({
       success: true,
@@ -100,6 +130,16 @@ export const verifyKyc = async (req, res) => {
 
     await user.save({
       validateBeforeSave: false
+    });
+
+    await recordAuditEvent(AuditEvent, {
+      eventKey: `kyc:${user._id}:${status}:${user.cnicData.kycReviewedAt.getTime()}`,
+      action: `kyc.${status}`,
+      targetType: 'user',
+      targetId: user._id,
+      result: 'success',
+      ...requestAuditContext(req),
+      metadata: { status, reasonCode: status === 'rejected' ? 'manual_review' : undefined },
     });
 
     const isHost = user.role === 'host';

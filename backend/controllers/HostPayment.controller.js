@@ -8,6 +8,9 @@ import HostPaymentInfo from '../models/HostPaymentInfoModel.js';
 import Payout from '../models/PayoutModel.js';
 import paymentService from '../services/payment.service.js';
 import notificationService from '../services/notification.service.js';
+import AuditEvent from '../models/AuditEventModel.js';
+import { recordAuditEvent, requestAuditContext } from '../utils/auditEvent.js';
+import { maskValue, toPaymentInfoView } from '../utils/paymentInfoView.js';
 
 // Section: Host Payment Information
 
@@ -55,7 +58,8 @@ const savePaymentInfo = async (req, res) => {
     let mobileWalletData = undefined;
     if (paymentMethod === 'easypaisa' || paymentMethod === 'jazzcash') {
       mobileWalletData = {
-        ...mobileWallet,
+        accountName: mobileWallet.accountName.trim(),
+        phoneNumber: mobileWallet.phoneNumber.trim(),
         provider: paymentMethod
       };
     }
@@ -86,7 +90,13 @@ const savePaymentInfo = async (req, res) => {
     const update = {
       hostId,
       paymentMethod,
-      bankDetails: paymentMethod === 'bank_transfer' ? bankDetails : undefined,
+      bankDetails: paymentMethod === 'bank_transfer' ? {
+        bankName: bankDetails.bankName.trim(),
+        accountTitle: bankDetails.accountTitle.trim(),
+        accountNumber: bankDetails.accountNumber.trim(),
+        iban: bankDetails.iban?.trim(),
+        branchCode: bankDetails.branchCode?.trim(),
+      } : undefined,
       mobileWallet: mobileWalletData,
     };
     if (!detailsUnchanged) {
@@ -119,7 +129,7 @@ const savePaymentInfo = async (req, res) => {
     return res.json({
       success: true,
       message: detailsUnchanged ? 'Payment info saved.' : 'Payment info saved. Admin will verify.',
-      paymentInfo: info
+      paymentInfo: toPaymentInfoView(info)
     });
   } catch (error) {
     return res.status(500).json({
@@ -145,7 +155,7 @@ const getMyPaymentInfo = async (req, res) => {
     });
     return res.json({
       success: true,
-      paymentInfo: info
+      paymentInfo: toPaymentInfoView(info)
     });
   } catch (error) {
     return res.status(500).json({
@@ -222,6 +232,16 @@ const requestPayout = async (req, res) => {
     }
 
     const payout = await paymentService.requestPayout(hostId, paymentInfo);
+
+    await recordAuditEvent(AuditEvent, {
+      eventKey: `payout-request:${payout._id}`,
+      action: 'payout.requested',
+      targetType: 'payout',
+      targetId: payout._id,
+      result: 'success',
+      ...requestAuditContext(req),
+      metadata: { payoutStatus: payout.status, amount: payout.netAmount, currency: 'PKR' },
+    });
 
     await notificationService.notifyAdmin('payout:requested', {
       title: 'Payout Request',
@@ -300,7 +320,7 @@ const getAllPayoutRequests = async (req, res) => {
 
     const payoutsWithPaymentInfo = payouts.map((p) => {
       const obj = p.toObject();
-      obj.paymentInfo = p.hostId ? (infoByHost.get(p.hostId._id.toString()) || null) : null;
+      obj.paymentInfo = p.hostId ? toPaymentInfoView(infoByHost.get(p.hostId._id.toString())) : null;
       return obj;
     });
 
@@ -368,28 +388,57 @@ const processPayout = async (req, res) => {
       });
     }
 
-    payout.status = status;
-    payout.processedBy = req.user._id;
-    if (transactionRef) {
-      payout.transactionRef = transactionRef;
-    }
-    if (transactionNote) {
-      payout.transactionNote = transactionNote;
+    if (transactionRef && !/^[A-Za-z0-9._:/-]{1,128}$/.test(transactionRef.trim())) {
+      return res.status(400).json({ success: false, message: 'Invalid transaction reference.' });
     }
 
-    if (status === 'processing') {
-      payout.processedAt = new Date();
-    }
-    if (status === 'completed') {
-      payout.completedAt = new Date();
+    const allowedNextStatuses = {
+      pending: ['processing', 'failed'],
+      processing: ['completed', 'failed'],
+    };
+    if (!allowedNextStatuses[payout.status]?.includes(status)) {
+      return res.status(409).json({ success: false, message: `Cannot move payout from ${payout.status} to ${status}.` });
     }
 
-    await payout.save();
+    const now = new Date();
+    const updatedPayout = await Payout.findOneAndUpdate(
+      { _id: payout._id, status: payout.status },
+      {
+        $set: {
+          status,
+          processedBy: req.user._id,
+          ...(transactionRef ? { transactionRef: transactionRef.trim() } : {}),
+          ...(transactionNote ? { transactionNote: transactionNote.trim().slice(0, 500) } : {}),
+          ...(status === 'processing' ? { processedAt: now } : {}),
+          ...(status === 'completed' ? { completedAt: now } : {}),
+        },
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updatedPayout) {
+      return res.status(409).json({ success: false, message: 'Payout status changed; refresh and retry.' });
+    }
+    Object.assign(payout, updatedPayout.toObject ? updatedPayout.toObject() : updatedPayout);
+
+    await recordAuditEvent(AuditEvent, {
+      eventKey: `payout:${payout._id}:${status}`,
+      action: `payout.${status}`,
+      targetType: 'payout',
+      targetId: payout._id,
+      result: 'success',
+      ...requestAuditContext(req),
+      metadata: {
+        payoutStatus: status,
+        amount: payout.netAmount,
+        currency: 'PKR',
+        transactionRef: status === 'completed' ? maskValue(transactionRef?.trim()) : undefined,
+      },
+    });
 
     await notificationService.notifyHost(payout.hostId, 'payout:updated', {
       title: `Payout ${status}`,
       message: status === 'completed'
-        ? `Your payout of PKR ${payout.netAmount.toLocaleString()} has been sent. Ref: ${payout.transactionRef}`
+        ? `Your payout of PKR ${payout.netAmount.toLocaleString()} has been sent. Ref: ${maskValue(payout.transactionRef)}`
         : status === 'failed'
         ? `Your payout request of PKR ${payout.netAmount.toLocaleString()} failed. Contact support for details.`
         : `Your payout of PKR ${payout.netAmount.toLocaleString()} is now being processed.`,
@@ -475,7 +524,7 @@ const verifyHostPaymentInfo = async (req, res) => {
     return res.json({
       success: true,
       message: 'Payment info verified',
-      paymentInfo: info
+      paymentInfo: toPaymentInfoView(info)
     });
   } catch (error) {
     return res.status(500).json({

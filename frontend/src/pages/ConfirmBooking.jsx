@@ -33,6 +33,7 @@ const ConfirmBooking = () => {
     const [foodMenu, setFoodMenu] = useState([])
     const [loading, setLoading] = useState(true)
     const [booking, setBooking] = useState(false)
+    const [idempotencyKey] = useState(() => crypto.randomUUID())
     const [securityDepositRequired, setSecurityDepositRequired] = useState(false)
     const [riskScore, setRiskScore] = useState(0)
 
@@ -172,7 +173,9 @@ const ConfirmBooking = () => {
             if (selectedLunch) bookingData.lunchId = selectedLunch._id
             if (selectedDinner) bookingData.dinnerId = selectedDinner._id
 
-            const response = await axios.post(`${BASE}/booking/create-booking`, bookingData, getAuthConfig())
+            const response = await axios.post(`${BASE}/booking/create-booking`, bookingData, getAuthConfig({
+                headers: { 'Idempotency-Key': idempotencyKey },
+            }))
 
             if (response.data.success) {
                 const { booking: bData, session } = response.data

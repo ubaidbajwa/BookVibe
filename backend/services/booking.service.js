@@ -45,7 +45,20 @@ class BookingService {
       breakfastId,
       lunchId,
       dinnerId,
+      idempotencyKey,
     } = data;
+
+    const start = new Date(checkIn);
+    const end = new Date(checkOut);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+      throw new Error('Check-out must be after check-in using valid dates.');
+    }
+    if (!['stripe', 'arrival'].includes(paymentMethod)) {
+      throw new Error('Unsupported payment method.');
+    }
+    if (subUnitId && !mongoose.isValidObjectId(subUnitId)) {
+      throw new Error('Invalid sub-unit.');
+    }
 
     const property = await PropertyModel.findById(propertyId);
     if (!property) throw new Error("Property not found");
@@ -65,10 +78,19 @@ class BookingService {
       }
     }
 
-    // Serialise availability check + creation per property via a distributed lock
-    // so two concurrent requests for the same dates can't both pass the overlap
-    // check and double-book. The DB-level overlap guard remains the safety net.
-    return await withPropertyLock(propertyId, async () => {
+    // Serialise only the reservation decision and database insert. Provider calls
+    // must happen after the lock is released so a slow Stripe request cannot let
+    // the lock expire while another request enters the critical section.
+    const reservation = await withPropertyLock(propertyId, async () => {
+      if (idempotencyKey) {
+        const existing = await BookingModel.findOne({ userId, idempotencyKey });
+        if (existing) {
+          const session = existing.stripeSessionId
+            ? { id: existing.stripeSessionId, url: existing.stripeCheckoutUrl }
+            : undefined;
+          return { booking: existing, session, alreadyProcessed: true };
+        }
+      }
       // 1. Availability check (Global or Sub-unit specific)
       const isAvailable = await this.checkAvailability(propertyId, checkIn, checkOut, subUnitId);
       if (!isAvailable) throw new Error("Dates are no longer available for this unit");
@@ -118,38 +140,51 @@ class BookingService {
         damageDepositStatus: property.damagePolicy?.depositRequired ? 'held' : 'none',
         homemadeFoodSelected: !!homemadeFoodSelected,
         ...mealSelection,
+        idempotencyKey,
       });
 
-      if (grandTotal >= HIGH_VALUE_BOOKING_THRESHOLD) {
-        notifyAdmin('booking:highvalue', {
-          title: 'High-Value Booking',
-          message: `New booking of PKR ${grandTotal.toLocaleString()} for "${property.name}".`,
-          type: 'booking',
-          severity: 'info',
-          link: `/admin/bookings/${booking._id}`,
-          bookingId: booking._id,
-          propertyId: property._id,
-        }, 'notifyHighValueBookings').catch((e) => console.error('[notifyAdmin:booking:highvalue]', e));
-      }
+      return { booking, alreadyProcessed: false };
+    });
 
-      // 5. Payment handling (Stripe)
-      if (paymentMethod === 'stripe') {
+    const booking = reservation.booking;
+    if (reservation.alreadyProcessed) return reservation;
+
+    if (booking.totalPrice >= HIGH_VALUE_BOOKING_THRESHOLD) {
+      notifyAdmin('booking:highvalue', {
+        title: 'High-Value Booking',
+        message: `New booking of PKR ${booking.totalPrice.toLocaleString()} for "${property.name}".`,
+        type: 'booking',
+        severity: 'info',
+        link: `/admin/bookings/${booking._id}`,
+        bookingId: booking._id,
+        propertyId: property._id,
+      }, 'notifyHighValueBookings').catch((e) => console.error('[notifyAdmin:booking:highvalue]', e));
+    }
+
+    if (paymentMethod === 'stripe') {
+      try {
         const session = await stripeService.createCheckoutSession({
           bookingId: booking._id,
           userId,
           property,
           checkIn,
           checkOut,
-          stayDays,
+          stayDays: booking.stayDays,
           totalPrice: booking.totalPrice
         });
         booking.stripeSessionId = session.id;
+        booking.stripeCheckoutUrl = session.url;
         await booking.save();
         return { booking, session };
+      } catch (error) {
+        await BookingModel.findByIdAndUpdate(booking._id, {
+          $set: { paymentStatus: 'failed', bookingStatus: 'cancel' },
+        });
+        throw error;
       }
+    }
 
-      return { booking };
-    });
+    return { booking };
   }
 
   /**
@@ -269,7 +304,10 @@ class BookingService {
       if (!service) continue;
 
       let subtotal = 0;
-      const qty = selection.quantity || 1;
+      const qty = Number(selection.quantity ?? 1);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+        throw new Error('Add-on quantity must be a whole number between 1 and 50.');
+      }
 
       switch (service.billingType) {
         case 'per_day':

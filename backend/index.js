@@ -32,7 +32,9 @@ import {
 import {
   checkHealth as checkVerificationHealth
 } from './utils/verificationService.js';
+import { isValidAdminPin } from './utils/adminPin.js';
 import initCronJobs from './utils/cron.js';
+import { requestId } from './middlewares/requestId.js';
 import dotenv from 'dotenv';
 
 // --- Configuration ---
@@ -137,6 +139,7 @@ const allowedOrigins = [
 // --- Middleware Setup ---
 
 app.use(helmet());
+app.use(requestId);
 
 /**
  * CORS Middleware configuration
@@ -254,8 +257,9 @@ app.use((err, req, res, next) => {
  * Connect to database and start the server
  */
 connectDB().then(async () => {
-  if (!process.env.ADMIN_PIN) {
-    console.warn('[Security] ADMIN_PIN is not set in .env — the default "000000" is active. Set a strong PIN before deploying to production.');
+  const adminPin = String(process.env.ADMIN_PIN || '');
+  if (!isValidAdminPin(adminPin)) {
+    throw new Error('[Security] ADMIN_PIN must be a non-zero 6-12 digit value. Refusing to start without a secure admin PIN.');
   }
 
   // Connectivity check for Python KYC microservice

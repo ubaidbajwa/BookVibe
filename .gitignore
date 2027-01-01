@@ -1,48 +1,79 @@
+# -----------------------------------------------------------------------------
+# BookVibe repository ignore rules
+# -----------------------------------------------------------------------------
+# Keep source code, documentation, tests, frontend assets and deployment config
+# trackable. Ignore only generated output, local state and sensitive material.
+
+# Dependencies and virtual environments
 **/node_modules/
 **/venv/
 **/.venv/
-python-verification-service/.venv/
 **/__pycache__/
-**/*.pyc
+**/*.py[cod]
 **/*.pyo
 
-# Env files — never commit real secrets; only the example is allowed
+# Local environment files and secrets
 **/.env
 **/.env.*
-!.env.example
 !**/.env.example
+**/.envrc
+**/.direnv/
+*.pem
+*.key
+*.p12
+*.pfx
+**/google-credentials.json
+**/*-credentials.json
 
-# Build / compiled output
+# Build output and test coverage
 **/dist/
 **/build/
 **/dist-ssr/
+**/coverage/
+**/htmlcov/
+**/.nyc_output/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+**/*.tsbuildinfo
 
-# Logs
+# Logs and local reports
 *.log
 logs/
+reports/
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
-# OS / editor junk
+# OS and editor files
 .DS_Store
 Thumbs.db
+Desktop.ini
 .vscode/
 .idea/
 *.swp
+*.swo
 
-# Local tooling
-.claude/
-.claude-flow/
+# Local AI/tool state; do not ignore project instructions or documentation
+/.claude/
+/.claude-flow/
+/.codex/
 
-**/update images/
-**/images/
-**/claude/
-CLAUDE.md
-PAYMENT_FLOW.md
-INTERVIEW_GUIDE.md
+# Local-only image dumps. Frontend source assets remain trackable.
+/images/
+/update images/
 
+# Local databases and infrastructure state
+*.sqlite
+*.sqlite3
+*.db
+terraform.tfstate
+terraform.tfstate.*
 
-# Google Cloud Service Account Credentials
-google-credentials.json
-*-credentials.json
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.orig
+~$*

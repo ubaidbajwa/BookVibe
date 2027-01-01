@@ -6,6 +6,8 @@
 import cron from 'node-cron';
 import BookingModel from '../models/BookingModel.js';
 import sendDailyAdminDigest from './adminDigest.js';
+import JobFailure from '../models/JobFailureModel.js';
+import { runRetryableJob } from './retryableJob.js';
 
 /* -------------------------------------------------------------------------- */
 /*                                Cron Jobs                                   */
@@ -23,7 +25,7 @@ const initCronJobs = () => {
   // We cannot compare checkIn (midnight Date) + checkInTime (HH:MM string) in a single
   // MongoDB query, so we fetch same-day candidates and filter in JS.
   cron.schedule('0 * * * *', async () => {
-    try {
+    await runRetryableJob('booking-checkin-transition', async () => {
       const now = new Date();
       // Fetch confirmed bookings whose check-in date is today or earlier (date-only comparison).
       const candidates = await BookingModel.find({
@@ -51,14 +53,12 @@ const initCronJobs = () => {
           console.log(`[Cron] Transitioned ${result.modifiedCount} bookings to 'staying'`);
         }
       }
-    } catch (error) {
-      console.error('[Cron Error] Status transition:', error.message);
-    }
+    }, { failureModel: JobFailure });
   });
 
   // 2. Mark 'staying' bookings as 'completed' if check-out time has passed
   cron.schedule('30 * * * *', async () => {
-    try {
+    await runRetryableJob('booking-checkout-transition', async () => {
       const now = new Date();
       const result = await BookingModel.updateMany(
         {
@@ -70,9 +70,7 @@ const initCronJobs = () => {
       if (result.modifiedCount > 0) {
         console.log(`[Cron] Transitioned ${result.modifiedCount} bookings to 'completed'`);
       }
-    } catch (error) {
-      console.error('[Cron Error] Completion transition:', error.message);
-    }
+    }, { failureModel: JobFailure });
   });
 
   // 3. Email a 24h platform-activity digest to opted-in admins, once a day at 8 AM.

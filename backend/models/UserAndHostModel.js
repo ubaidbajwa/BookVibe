@@ -102,6 +102,8 @@ const userAndHostSchema = new mongoose.Schema({
       url: {
         type: String
       },
+      format: String,
+      storageType: String,
     },
     backImage: {
       public_id: {
@@ -110,6 +112,8 @@ const userAndHostSchema = new mongoose.Schema({
       url: {
         type: String
       },
+      format: String,
+      storageType: String,
     },
   },
 
@@ -117,6 +121,8 @@ const userAndHostSchema = new mongoose.Schema({
   selfieImage: {
     public_id: String,
     url: String,
+    format: String,
+    storageType: String,
   },
 
   // ── OCR Extracted Data from CNIC (auto-filled by Python service) ──
