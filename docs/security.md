@@ -60,7 +60,7 @@ The review baseline is OWASP Top 10 2025, with special attention to broken acces
 ## Security verification checklist
 
 - [ ] No real secrets in source or Git history.
-- [ ] Dependency audit enabled in CI.
+- [x] Dependency audit enabled in CI; current backend and frontend audits report zero vulnerabilities after the approved upgrades.
 - [ ] Secret scanning and push protection enabled on GitHub.
 - [ ] Authentication, IDOR and role tests exist.
 - [ ] Upload abuse tests exist.

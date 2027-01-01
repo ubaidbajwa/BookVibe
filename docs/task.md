@@ -43,8 +43,9 @@
 - [x] Add retry with exponential backoff and persisted failure records to booking lifecycle cron jobs.
 - [x] Add the append-only audit-event foundation with redacted metadata and idempotent event keys.
 - [x] Emit audit events for KYC decisions, cash-payment confirmation, refund decisions and payout lifecycle actions.
-- [ ] Add audit events for Stripe webhook outcomes, admin user/property actions, authorization denials and account security events.
-- [ ] Add authorized audit-event query API, retention policy and failure-path/integration verification.
+- [x] Add audit events for Stripe webhook outcomes and admin user/property actions.
+- [x] Add an authorized, paginated audit-event query API with safe filters.
+- [ ] Add authorization-denied/account security events, retention policy and failure-path/integration verification.
 
 ## Phase 4: Tests and CI
 

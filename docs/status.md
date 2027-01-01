@@ -40,14 +40,15 @@ Documentation phase is complete for the approved free-pilot direction. P0 securi
 ## Known risks
 
 - Free Render services sleep and have ephemeral filesystems.
-- There is no complete automated test suite or CI pipeline yet.
+- Backend automated tests and a GitHub CI pipeline now exist; frontend/Python unit-test coverage and Docker scanning remain incomplete.
 - GitHub repository is intentionally public, as approved for this project.
 - A classic branch protection rule now applies to `main`; pull requests, conversation resolution and no-admin-bypass are enabled.
 - The existing `Main Branch Rules` ruleset remains disabled; the classic branch protection rule is the active protection mechanism.
-- `.github/workflows/ci.yml` now defines backend, frontend and Python verification jobs; GitHub-hosted execution is still pending first run.
+- `.github/workflows/ci.yml` defines backend, frontend and Python verification jobs; hosted execution is being rerun after the CI environment fix.
 - Secret scanning and push protection are enabled; dependency graph, Dependabot alerts and Dependabot security updates are enabled.
 - Admin MFA and session management remain open. KYC upload MIME/signature/size validation is verified locally; live multipart, provider, legacy-asset and deployment verification remain open. New KYC uploads use authenticated Cloudinary storage.
-- Critical admin, KYC, payment, refund and payout actions now have partial centralized audit coverage; webhook, account-security, admin user-management and failure-path coverage remain open.
+- Critical admin, KYC, payment, refund, payout and Stripe webhook actions now have centralized audit coverage; account-security and audit failure-path durability remain open.
+- Backend and frontend dependency audits report zero vulnerabilities after the approved upgrades; hosted CI must confirm the result.
 - The liveness frontend bundle is large.
 - Production payments, KYC and legal/privacy controls are not approved.
 
@@ -59,7 +60,7 @@ Documentation phase is complete for the approved free-pilot direction. P0 securi
 - [x] Local image dumps, dependencies, build output, logs, credentials and infrastructure state are ignored.
 - [x] Keep the GitHub repository public, as approved.
 - [x] Add active classic protection for the `main` branch.
-- [ ] Add required CI checks and pull-request workflow.
+- [x] Add required CI checks and pull-request workflow.
 - [x] Confirm secret scanning, push protection and Dependabot in GitHub settings.
 
 ## Next handoff
@@ -75,7 +76,7 @@ Status: `in progress` — P0 remediation implemented locally; runtime verificati
 - KYC pilot behavior decision: unresolved; current code still contains face-match/liveness paths while the approved free pilot says OCR plus manual admin review.
 - Threat model and test matrix: findings available, consolidated evidence record pending.
 - Static Slice 0 artifacts created: `docs/authorization-matrix.md`, `docs/state-transitions.md`, `docs/threat-model.md`, `docs/test-matrix.md` and `docs/evidence-log.md`.
-- Backend audit identified P0 risks: Redis-down booking race and insecure `ADMIN_PIN` fallback; P0/P1 risks also exist in refund/payout atomicity.
+- Previous P0 findings for Redis-down booking locking and weak `ADMIN_PIN` fallback were remediated locally and covered by tests; runtime verification remains pending.
 - P0 remediation completed locally for `ADMIN_PIN`, booking lock fail-closed behavior, lock scope, and KYC private storage/response filtering. See `docs/evidence-log.md` task `P0-SEC-BIZ-001`.
 - No production launch or live payment is authorized; runtime regression tests and legacy KYC asset handling remain open.
 - `P0-TEST-001` and the synthetic parallel-lock slice are passing: 6/6 tests. Guarded real-Redis and MongoDB booking tests are present but skipped here because isolated integration variables are not configured.

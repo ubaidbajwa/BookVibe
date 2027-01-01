@@ -307,3 +307,12 @@ Copy this section for every bounded task.
 - Evidence: Backend suite passed 44 tests, 0 failed, with 2 real MongoDB/Redis tests skipped. Backend syntax checks and `git diff --check` passed.
 - Limit: Live MongoDB atomicity, audit collection database permissions, provider behavior, CI hosted execution and Docker scanning remain pending.
 
+### Task ID: P1-SEC-003
+
+- Task title: Dependency security upgrades and CI test environment hardening
+- Result: `verified locally`
+- Files changed: `backend/package.json`, `backend/package-lock.json`, `frontend/package-lock.json`, `.github/workflows/ci.yml`.
+- Behavior: Backend Mongoose and Nodemailer were upgraded to supported security-fixed major versions; compatible transitive fixes were applied. CI now supplies synthetic-only auth, Stripe and Cloudinary variables required for import-safe tests.
+- Evidence: Backend tests passed 44/46 with 2 external integration tests skipped; frontend lint/build passed; Python compile passed; backend and frontend `npm audit --audit-level=high` each reported `0 vulnerabilities` using network-enabled verification.
+- Limit: Hosted CI rerun after this update and real MongoDB/Redis/provider staging verification remain pending. Amplify nested peer warnings require follow-up after CI, but lint/build are green locally.
+

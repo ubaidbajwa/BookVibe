@@ -38,7 +38,7 @@ Required invariants: raw-body signature verification, booking/payment identity m
 
 Current progress: Stripe webhook signature verification and insert-first duplicate-event protection are implemented locally.
 
-Current gaps: webhook crash recovery, event lease/timeout handling, provider reconciliation and runtime Stripe verification remain unproven. Webhook receipt, duplicate, success and failure audit events are not yet implemented.
+Current gaps: webhook crash recovery, event lease/timeout handling, provider reconciliation and runtime Stripe verification remain unproven. Webhook receipt, duplicate, success and failure audit events are locally covered; hosted/provider verification remains open.
 
 ## Refund
 
@@ -76,7 +76,7 @@ Current gaps: transaction execution is not verified against a MongoDB replica se
 
 Audit events are append-only, idempotent by event key, actor/target scoped and written with allowlisted metadata. Current local coverage includes KYC decisions, cash-payment confirmation, refund review outcomes and payout lifecycle actions. Raw CNIC values, identity media, tokens, passwords and provider payloads are excluded by the metadata sanitizer.
 
-Current gaps: no authorized audit query API, retention policy, webhook/security-event coverage or isolated database failure/retry proof exists yet. Synchronous audit writes also need a documented transactional or durable retry policy before launch.
+Current gaps: retention policy, authorization-denied/account-security events and isolated database failure/retry proof remain open. Synchronous audit writes also need a documented transactional or durable retry policy before launch.
 
 ## KYC
 
