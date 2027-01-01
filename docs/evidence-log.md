@@ -343,3 +343,12 @@ Copy this section for every bounded task.
 - Evidence: Backend suite reported 54 tests, 52 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped. New transition tests cover idempotent success, intent mismatch, stale failure, refund payload validation and terminal refund handling. Existing reconciliation tests cover fake-provider success, mismatch, provider failure and concurrent state changes. Node syntax check passed.
 - Limit: Full Stripe HTTP handler fake tests, event lease/crash recovery, payment/refund ledger entries, real Stripe delivery/signature verification and isolated MongoDB/Redis runtime tests remain pending; payout-provider integration is not part of this slice.
 
+### Task ID: P1-STRIPE-002
+
+- Task title: Add Stripe webhook lease and crash recovery
+- Result: `verified locally`
+- Files changed: `backend/models/ProcessedWebhookEvent.js`, `backend/utils/webhookEventState.js`, `backend/controllers/StripeWebhook.controller.js`, `backend/test/webhook-event-state.test.js`, `backend/package.json` and roadmap documentation.
+- Behavior: Webhook events now move through `processing`, `processed` and `failed` states. A five-minute processing lease allows stale-event reclaim after a process crash; failed events retain bounded error codes and retry after a one-minute backoff; processed events remain terminal. Concurrent active deliveries remain no-op duplicates.
+- Evidence: Backend suite reported 59 tests, 57 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped. Four synthetic event-state tests cover active duplicate, stale reclaim, failed retry backoff and terminal processed behavior. Node syntax checks and `git diff --check` passed.
+- Limit: Full HTTP-level fake Stripe webhook tests, payment/refund ledger entries, live Stripe delivery and staging runtime verification remain open for `P1-STRIPE-003`.
+

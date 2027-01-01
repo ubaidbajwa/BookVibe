@@ -11,6 +11,11 @@ import {
   validateRefundWebhook,
   applyRefundSucceeded,
 } from '../utils/paymentTransitions.js';
+import {
+  claimWebhookEvent,
+  markWebhookProcessed,
+  markWebhookFailed,
+} from '../utils/webhookEventState.js';
 
 const recordWebhookAudit = async (model, {
   eventId,
@@ -238,17 +243,16 @@ const stripeWebhook = async (req, res) => {
     return res.status(400).send(`Webhook Error: ${err.message}`);
   }
 
-  // ── Atomic insert-first idempotency ─────────────────────────────────────────
-  // Insert the event record BEFORE executing business logic.
-  // The unique index on eventId makes this atomic: two concurrent webhook
-  // deliveries race to insert; only one wins, the other gets an 11000 error
-  // and returns 200 immediately — completely eliminating the read-then-write
-  // race condition in the old findOne-first approach.
+  // Claim the event before executing business logic. The unique event ID plus
+  // lease makes concurrent delivery safe while allowing recovery after a
+  // process dies after insertion but before business handling completes.
   try {
-    await ProcessedWebhookEvent.create({ eventId: event.id, eventType: event.type });
-  } catch (insertErr) {
-    if (insertErr.code === 11000) {
-      console.log(`[Webhook] Duplicate event already processed or in-flight: ${event.id}`);
+    const claim = await claimWebhookEvent(ProcessedWebhookEvent, {
+      eventId: event.id,
+      eventType: event.type,
+    });
+    if (!claim.claimed) {
+      console.log(`[Webhook] Duplicate or deferred event: ${event.id} (${claim.reason || 'retryable'})`);
       await auditWebhookOutcome({
         eventId: event.id,
         eventType: event.type,
@@ -256,13 +260,18 @@ const stripeWebhook = async (req, res) => {
         status: 'duplicate',
         requestId: req.id || req.get?.('x-request-id'),
       });
-      return res.status(200).json({ received: true, duplicate: true });
+      return res.status(claim.retryable ? 503 : 200).json({
+        received: !claim.retryable,
+        ...(claim.retryable ? { error: 'Webhook event claim raced; retry' } : { duplicate: true }),
+      });
     }
-    console.error('[Webhook] Failed to record event:', insertErr.message);
+  } catch (claimError) {
+    console.error('[Webhook] Failed to claim event:', claimError.message);
     return res.status(500).json({ received: false, error: 'Failed to record event' });
   }
 
-  // Execute business logic — if it fails we delete the record so Stripe can retry.
+  // Execute business logic. Failures retain a bounded retry record instead of
+  // deleting the event, so a process crash can be recovered by a later delivery.
   let targetBookingId;
   try {
     switch (event.type) {
@@ -380,6 +389,7 @@ const stripeWebhook = async (req, res) => {
         break;
     }
 
+    await markWebhookProcessed(ProcessedWebhookEvent, event.id);
     await auditWebhookOutcome({
       eventId: event.id,
       eventType: event.type,
@@ -391,8 +401,7 @@ const stripeWebhook = async (req, res) => {
 
     return res.status(200).json({ received: true });
   } catch (error) {
-    // Business logic failed — delete the event record so Stripe retries.
-    await ProcessedWebhookEvent.deleteOne({ eventId: event.id }).catch(() => {});
+    await markWebhookFailed(ProcessedWebhookEvent, event.id, error?.code || 'handler_error');
     await auditWebhookOutcome({
       eventId: event.id,
       eventType: event.type,

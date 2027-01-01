@@ -77,5 +77,5 @@ Stripe checkout requests use a provider idempotency key in the form `checkout_<b
 
 Before a successful payment transition, the backend verifies the stored checkout session/payment intent identity, booking metadata when present, server-calculated PKR amount in minor units and currency. The shared transition helper only permits `pending -> paid`; failed or refunded bookings cannot be resurrected by a late webhook. Refund confirmation separately validates payment intent, expected amount, currency and full-refund flag.
 
-Webhook event IDs are inserted before business handling with a unique index, so sequential/concurrent duplicate deliveries do not repeat the business effect. A handler failure deletes the event marker to allow Stripe retry. A durable processing lease and crash recovery for a process killed after insertion remain launch work.
+Webhook event IDs are claimed before business handling with a unique index and a five-minute lease. Active duplicates are acknowledged without repeating the business effect; stale `processing` records can be reclaimed after a crash. Handler failures become `failed` with a bounded error code and one-minute retry backoff instead of deleting evidence; `processed` records are terminal. Full HTTP delivery proof and operational retry monitoring remain launch work.
 

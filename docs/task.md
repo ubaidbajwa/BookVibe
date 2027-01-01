@@ -66,7 +66,7 @@
 
 ## Next execution order
 
-1. `P1-STRIPE-002` — add webhook lease/crash recovery, full fake webhook HTTP tests and payment/refund ledger entries.
+1. `P1-STRIPE-003` — add full fake webhook HTTP tests and payment/refund ledger entries; `P1-STRIPE-002` lease recovery is implemented locally.
 2. `P0-TEST-005` — run the guarded MongoDB/Redis harness only against a dedicated isolated environment.
 3. `DEVOPS-DOCKER-001` — verify local images, add Docker CI scanning and capture smoke evidence when Docker is available.
 

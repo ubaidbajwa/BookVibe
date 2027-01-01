@@ -99,7 +99,7 @@ Status: `in progress` — local remediation, hosted CI and the KYC pilot boundar
 - `SEC-KYC-PILOT-001` now defaults backend and frontend to OCR + manual review, blocks biometric verification routes/providers in pilot mode, and queues registration/resubmission for admin review. KYC mode tests pass locally.
 - `P1-STRIPE-001` now guards payment success/failure transitions, rejects mismatched Stripe payment intents, validates refund webhook intent/amount/currency/refunded state, adds checkout provider idempotency and makes confirmed refunds terminal with `paymentStatus=refunded`. Synthetic transition tests and existing fake-provider reconciliation tests pass locally; full webhook HTTP, crash-recovery and ledger proof remain open.
 
-- The immediate next implementation slice is `P1-STRIPE-002` for webhook lease/crash recovery, full fake webhook tests and payment/refund ledger entries. `P0-TEST-005` follows and remains safely blocked until dedicated isolated MongoDB/Redis variables are provided.
+- `P1-STRIPE-002` lease recovery is implemented locally: webhook events now retain processing/failed state, use a five-minute lease, bounded retry metadata and stale-event reclaim. Full HTTP fake webhook tests and payment/refund ledger entries remain separate follow-up work. The immediate next slice is `P1-STRIPE-003`; `P0-TEST-005` follows and remains safely blocked until dedicated isolated MongoDB/Redis variables are provided.
 
 No public launch or live payment should happen before the launch gates in `docs/devops.md` pass.
 
