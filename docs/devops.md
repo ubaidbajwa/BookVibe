@@ -62,6 +62,16 @@ For every pull request:
 
 For staging, deploy the exact image built by CI. For production, require approval, database migration review, smoke tests and a rollback plan.
 
+## Current CI evidence
+
+- `.github/workflows/ci.yml` runs backend tests/syntax/audit, frontend lint/build and Python dependency/compile verification.
+- The latest hosted run for the hardening changes passed all 3 jobs.
+- Docker build, image scan, registry publication and deployment smoke tests are still pending; they must not be described as completed until a Docker-enabled run produces evidence.
+
+## Next DevOps slice
+
+`DEVOPS-DOCKER-001` is the next DevOps task after local Docker is available: verify all three images, add Docker build and scanning to CI, record health/smoke results, and keep Docker Hub publication restricted to an approved release workflow.
+
 ## Monitoring and recovery
 
 - Health endpoint for every service.

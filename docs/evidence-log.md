@@ -316,3 +316,12 @@ Copy this section for every bounded task.
 - Evidence: Backend tests passed 44/46 with 2 external integration tests skipped; frontend lint/build passed; Python compile passed; backend and frontend `npm audit --audit-level=high` each reported `0 vulnerabilities` using network-enabled verification.
 - Limit: Hosted CI rerun after this update and real MongoDB/Redis/provider staging verification remain pending. Amplify nested peer warnings require follow-up after CI, but lint/build are green locally.
 
+### Task ID: DOC-OPS-001
+
+- Task title: CI, branch and deployment documentation reconciliation
+- Result: `verified`
+- Scope: Synchronize status, testing, DevOps, production-plan and roadmap documents with observed repository, hosted CI and GitHub merge evidence.
+- Evidence: GitHub main merge commit `ae7553d`; local hardening branch commit `a2c2e9e`; hosted CI reported 3 successful jobs; local backend tests reported 44 passed, 0 failed and 2 guarded integration tests skipped; frontend lint/build and Python compile passed; Docker build/scanning remains unverified because the local Docker daemon was unavailable.
+- Decision: Next implementation slice is `SEC-KYC-PILOT-001`; next DevOps slice is `DEVOPS-DOCKER-001` after Docker becomes available.
+- Remaining risks: Isolated MongoDB/Redis/provider verification, Python/frontend tests, Docker scanning, KYC pilot enforcement and staging smoke evidence remain open.
+

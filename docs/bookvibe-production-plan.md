@@ -17,13 +17,14 @@ This brief maps the supplied web-app notes to the current repository, identifies
 
 ## Verified baseline and constraints
 
-- Local `main` is clean and matches the configured GitHub repository `main` at commit `4fb1a5b`.
+- The local working branch is `hardening/audit-payment-kyc` at commit `a2c2e9e`; GitHub `main` contains the merged hardening PR at merge commit `ae7553d`.
 - Frontend lint passes with 10 React hook dependency warnings.
 - Frontend production build passes but reports large chunks, especially the liveness bundle.
 - Backend JavaScript syntax checks pass.
 - Python verification-service compilation passes.
-- There is no automated test suite yet; the backend test command is still a placeholder.
-- There is no `AGENTS.md`, CI workflow, API contract, formal architecture document or launch runbook.
+- The backend Node test suite and GitHub CI workflow are implemented; isolated MongoDB/Redis integration tests remain pending.
+- `AGENTS.md`, CI workflow, formal architecture/security/testing documents and a launch runbook are present.
+- Python unit tests, frontend component/browser tests, Docker build/scanning and staging smoke evidence are still pending.
 - The existing architecture should be strengthened before adding large new services or changing databases.
 
 ## PDF topic decisions
@@ -149,12 +150,12 @@ For a completely free KYC pilot, use CNIC OCR plus selfie/manual admin review an
 
 1. Documentation and repository governance.
 2. Production audit and threat model.
-3. API validation, authorization audit and booking/payment state model.
-4. Automated backend, frontend and end-to-end tests.
-5. Financial ledger, reconciliation and payout safety.
-6. File/KYC security, admin MFA, sessions and audit logs.
-7. Staging, CI/CD, image hardening, monitoring, backups and rollback.
-8. UX, accessibility, mobile performance and SEO improvements.
+3. Reconcile status/evidence documents with observed CI and merge results.
+4. Enforce the approved OCR + manual-review KYC pilot boundary.
+5. Harden payment webhook reliability and explicit state guards.
+6. Run isolated MongoDB/Redis concurrency verification when a dedicated environment is available.
+7. Add Python and frontend tests, then Docker build/scanning and staging smoke evidence.
+8. Complete admin MFA, CSRF, security headers, monitoring, backups and rollback.
 9. Trust features, chat, support operations and local payment expansion.
 10. Recommendations, pricing intelligence, loyalty and mobile apps.
 

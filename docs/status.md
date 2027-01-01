@@ -2,7 +2,7 @@
 
 ## Current state
 
-Documentation phase is complete for the approved free-pilot direction. P0 security/business-integrity remediation and its unit-test slice are implemented locally; integration verification remains pending.
+Documentation phase is complete for the approved free-pilot direction and has been reconciled with the merged hardening work. P0 security/business-integrity remediation and its unit-test slice are implemented; isolated integration verification remains pending.
 
 ## Approved operating direction
 
@@ -17,13 +17,13 @@ Documentation phase is complete for the approved free-pilot direction. P0 securi
 
 ## Repository evidence
 
-- Local `main` is clean before documentation changes and matches GitHub `main` at commit `4fb1a5b`.
+- Local working branch: `hardening/audit-payment-kyc` at `a2c2e9e`; GitHub `main` contains the merged PR at `ae7553d`.
 - Frontend lint passed with 10 React hook dependency warnings.
 - Frontend production build passed with a large liveness bundle warning.
 - Backend JavaScript syntax checks passed.
 - Python verification-service compilation passed.
-- A backend Node test suite exists and currently passes the implemented local slices; external MongoDB/Redis/Stripe/Cloudinary integration tests remain skipped or pending isolated execution.
-- Frontend component/browser tests and Python verification-service tests are still not implemented. GitHub CI workflow now runs backend tests, frontend lint/build and Python dependency/compile checks.
+- Backend Node tests pass the implemented local slices; 2 guarded MongoDB/Redis integration tests remain skipped because no isolated variables are configured.
+- Frontend component/browser tests and Python verification-service tests are still not implemented. GitHub CI runs backend tests, frontend lint/build and Python dependency/compile checks, and the latest hosted run passed all 3 jobs.
 
 ## Files added in this documentation task
 
@@ -44,11 +44,12 @@ Documentation phase is complete for the approved free-pilot direction. P0 securi
 - GitHub repository is intentionally public, as approved for this project.
 - A classic branch protection rule now applies to `main`; pull requests, conversation resolution and no-admin-bypass are enabled.
 - The existing `Main Branch Rules` ruleset remains disabled; the classic branch protection rule is the active protection mechanism.
-- `.github/workflows/ci.yml` defines backend, frontend and Python verification jobs; hosted execution is being rerun after the CI environment fix.
+- `.github/workflows/ci.yml` defines backend, frontend and Python verification jobs; the latest hosted execution passed after the CI environment fix.
 - Secret scanning and push protection are enabled; dependency graph, Dependabot alerts and Dependabot security updates are enabled.
 - Admin MFA and session management remain open. KYC upload MIME/signature/size validation is verified locally; live multipart, provider, legacy-asset and deployment verification remain open. New KYC uploads use authenticated Cloudinary storage.
 - Critical admin, KYC, payment, refund, payout and Stripe webhook actions now have centralized audit coverage; account-security and audit failure-path durability remain open.
-- Backend and frontend dependency audits report zero vulnerabilities after the approved upgrades; hosted CI must confirm the result.
+- Backend and frontend dependency audits report zero high-severity vulnerabilities after the approved upgrades; hosted CI also passed.
+- Docker build, image scanning, registry publication and staging smoke evidence remain pending because the local Docker daemon is unavailable.
 - The liveness frontend bundle is large.
 - Production payments, KYC and legal/privacy controls are not approved.
 
@@ -67,13 +68,13 @@ Documentation phase is complete for the approved free-pilot direction. P0 securi
 
 ## Slice 0: production audit baseline
 
-Status: `in progress` — P0 remediation implemented locally; runtime verification pending.
+Status: `in progress` — local remediation and hosted CI are verified; isolated runtime/provider verification and the KYC pilot boundary remain open.
 
 - Architecture and security read-only audits are complete.
 - Backend/business-integrity audit is active.
 - Endpoint authorization matrix: not yet accepted.
 - Booking/payment/refund/payout state-transition map: not yet accepted.
-- KYC pilot behavior decision: unresolved; current code still contains face-match/liveness paths while the approved free pilot says OCR plus manual admin review.
+- KYC pilot behavior decision: approved as OCR plus manual admin review, but the current code still exposes face-match/liveness paths; `SEC-KYC-PILOT-001` is the next implementation slice.
 - Threat model and test matrix: findings available, consolidated evidence record pending.
 - Static Slice 0 artifacts created: `docs/authorization-matrix.md`, `docs/state-transitions.md`, `docs/threat-model.md`, `docs/test-matrix.md` and `docs/evidence-log.md`.
 - Previous P0 findings for Redis-down booking locking and weak `ADMIN_PIN` fallback were remediated locally and covered by tests; runtime verification remains pending.

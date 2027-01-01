@@ -48,11 +48,13 @@ Use Playwright or an equivalent browser runner for:
 
 ## Current verification baseline
 
-- Frontend lint: passes with 10 React hook dependency warnings.
-- Frontend build: passes; large liveness bundle warning remains.
-- Backend JavaScript syntax: passes.
-- Python verification-service compilation: passes.
-- Automated test suite: not yet implemented.
+- Backend test suite: 46 tests discovered; 44 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped because isolated integration variables were not configured.
+- Frontend lint: passes with 10 pre-existing React hook dependency warnings.
+- Frontend production build: passes; the large liveness bundle warning remains.
+- Backend JavaScript syntax checks: pass.
+- Python verification-service compilation: pass; Python unit/API test runner is still pending.
+- Hosted GitHub CI: backend, frontend and Python verification jobs passed on the merged hardening PR.
+- Docker build and image scanning: not yet verified because a local Docker daemon was unavailable.
 
 ## Evidence format
 
