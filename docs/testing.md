@@ -65,5 +65,6 @@ Every status entry must name the command, date, result, warnings and unresolved 
 - Shared payment transition tests cover pending-to-paid, duplicate success, failed/refunded resurrection prevention and payment-intent mismatch.
 - Synthetic provider-object tests cover checkout session identity, booking metadata, amount and PKR currency validation.
 - Refund tests cover matching intent/amount/currency/refunded flag, terminal approval and existing fake-provider reconciliation outcomes.
-- Backend command: `npm test` — 55 tests discovered, 53 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped because isolated variables are absent.
-- No live Stripe charge, Stripe CLI delivery or production credential was used; HTTP signature/retry/crash-recovery verification remains pending.
+- Backend command: `npm test` — 62 tests discovered, 60 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped because isolated variables are absent.
+- HTTP fake webhook tests cover valid signature, invalid signature, duplicate delivery, ledger write and retry after a synthetic ledger outage.
+- No live Stripe charge, Stripe CLI delivery or production credential was used; staging/provider verification remains pending.

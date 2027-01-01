@@ -79,4 +79,5 @@ The review baseline is OWASP Top 10 2025, with special attention to broken acces
 - Validate refund payment intent, expected amount, PKR currency and full-refund flag before approval.
 - Use provider idempotency keys for checkout/refund retries and keep raw provider payloads out of audit metadata.
 - Treat live Stripe delivery, crash recovery leases and staging reconciliation as launch-gated evidence.
+- The remaining GitHub dependency alert was identified as `python-dotenv<1.2.2` symlink-following file overwrite (CVE-2026-28684 / GHSA-mf9w-mj56-hr94); the requirement is now pinned to patched `1.2.2`. GitHub alert closure still requires the pushed dependency update and Dependabot rescan.
 

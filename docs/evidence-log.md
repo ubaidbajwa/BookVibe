@@ -352,3 +352,13 @@ Copy this section for every bounded task.
 - Evidence: Backend suite reported 59 tests, 57 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped. Four synthetic event-state tests cover active duplicate, stale reclaim, failed retry backoff and terminal processed behavior. Node syntax checks and `git diff --check` passed.
 - Limit: Full HTTP-level fake Stripe webhook tests, payment/refund ledger entries, live Stripe delivery and staging runtime verification remain open for `P1-STRIPE-003`.
 
+### Task ID: P1-STRIPE-003
+
+- Task title: Complete fake Stripe webhook tests and payment/refund ledger entries
+- Result: `verified locally`
+- Files changed: `backend/controllers/StripeWebhook.controller.js`, `backend/models/FinancialLedgerModel.js`, `backend/test/stripe-webhook-http.test.js`, `backend/package.json`, `python-verification-service/requirements.txt` and documentation.
+- Behavior: The webhook is dependency-injectable for tests while production raw-body ordering remains unchanged. HTTP tests cover valid signed payment, invalid signature with no mutation, duplicate event no-op and retry after a synthetic ledger outage. Successful Stripe payments and confirmed refunds create append-only idempotent ledger entries.
+- Evidence: `npm test` reported 62 tests, 60 passed, 0 failed and 2 guarded MongoDB/Redis integration tests skipped. Targeted HTTP webhook test reported 3/3 passed. Python source compilation passed; the local pip dry-run could not reach PyPI because network access is restricted.
+- Dependency fix: GitHub Dependabot alert #1 identified `python-dotenv<1.2.2` (CVE-2026-28684 / GHSA-mf9w-mj56-hr94) and the requirement was updated from `1.0.1` to `1.2.2`. Alert closure/rescan after push remains pending.
+- Limit: No live Stripe charge, Stripe CLI event, production credential or external database was used. Provider/staging verification and payout-provider settlement remain open.
+

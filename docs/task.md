@@ -32,11 +32,11 @@
 - [x] Add guarded Stripe payment/refund state transitions; payout transition coverage remains separately tracked.
 - [x] Make guest refund request `none -> requested` an atomic conditional update.
 - [x] Make host/admin refund approval and rejection transitions conditional and single winner.
-- [ ] Build reconciliation workflow for uncertain Stripe refund outcomes.
+- [x] Build reconciliation workflow for uncertain Stripe refund outcomes.
 - [x] Add guarded admin reconciliation endpoint for refunds with stored Stripe IDs.
 - [x] Integrate admin refund reconciliation action and provider status display in the admin UI.
 - [x] Persist and validate Stripe refund ID, amount, currency and provider status before approval.
-- [ ] Add idempotency keys and financial ledger/reconciliation.
+- [x] Add idempotency keys and financial ledger/reconciliation.
 - [x] Add booking idempotency keys bound to the authenticated user and preserve saved Stripe checkout sessions on retries.
 - [x] Add append-only financial ledger entries for cash commission debt and payout creation.
 - [x] Wrap cash payment confirmation, host debt update and commission ledger entry in one MongoDB transaction.
@@ -59,16 +59,16 @@
 - [x] Add an opt-in real-Redis parallel-lock integration harness.
 - [x] Add a guarded MongoDB/Redis `BookingService.createBooking()` concurrency harness with cleanup.
 - [ ] Run MongoDB/Redis integration tests for concurrent booking requests in an isolated test environment.
-- [ ] Add full Stripe webhook/refund/payout tests with fakes (shared transition and fake-provider reconciliation tests are present; HTTP webhook, crash-recovery and payout coverage remain).
+- [x] Add full Stripe payment/refund webhook tests with fakes; payout-provider integration remains a separate boundary.
 - [ ] Add frontend component and browser tests.
 - [x] Add GitHub CI for backend, frontend and Python verification checks; GitHub security settings remain separately verified.
 - [ ] Add Docker build and image scanning to CI after local Docker builds are verified.
 
 ## Next execution order
 
-1. `P1-STRIPE-003` — add full fake webhook HTTP tests and payment/refund ledger entries; `P1-STRIPE-002` lease recovery is implemented locally.
-2. `P0-TEST-005` — run the guarded MongoDB/Redis harness only against a dedicated isolated environment.
-3. `DEVOPS-DOCKER-001` — verify local images, add Docker CI scanning and capture smoke evidence when Docker is available.
+1. `P0-TEST-005` — run the guarded MongoDB/Redis harness only against a dedicated isolated environment.
+2. `DEVOPS-DOCKER-001` — verify local images, add Docker CI scanning and capture smoke evidence when Docker is available.
+3. `SEC-DEPENDENCY-001` — confirm the GitHub Dependabot alert is closed after the patched dependency is pushed and scanned.
 
 ## Phase 5: Security and launch hardening
 

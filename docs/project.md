@@ -34,6 +34,7 @@ The immediate target is a free staging/demo and invited pilot, not an unrestrict
 - KYC: `KYC_MODE=ocr_manual` is the safe default for the free pilot; biometric mode requires explicit privacy, cost and security approval.
 - Database: MongoDB Atlas free development tier.
 - Payments: Stripe test mode only.
+- Stripe webhook payment/refund transitions use signature checks, leased event recovery, duplicate protection and append-only ledger entries; live provider/staging proof remains a launch gate.
 - Docker images: Docker Hub.
 - Real production requires paid always-on hosting, production data controls, backups, monitoring, payment reconciliation and biometric cost approval.
 

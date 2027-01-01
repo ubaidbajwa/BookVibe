@@ -40,6 +40,12 @@ Decision: Treat Stripe payment/refund webhooks as idempotent state transitions w
 
 Reason: Webhooks can arrive late, duplicated or out of order. Terminal-state guards prevent stale events from reviving failed bookings or approving a refund belonging to another payment.
 
+## D-009: Keep Stripe provider events and internal ledger idempotent
+
+Decision: Record successful Stripe payments and confirmed refunds in the append-only financial ledger using stable idempotency keys, while keeping raw provider payloads out of ledger and audit metadata.
+
+Reason: Booking state alone is insufficient for reconciliation. Stable ledger entries make duplicate webhooks safe and leave an operational money trail without storing unnecessary payment data.
+
 ## D-005: Stripe test mode
 
 Decision: Keep Stripe in test mode during the free pilot.

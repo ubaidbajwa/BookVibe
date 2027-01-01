@@ -18,6 +18,7 @@ Never share databases or secrets between environments.
 - Public images: Cloudinary free allowance.
 - Registry: Docker Hub.
 - Payments: Stripe test mode only.
+- Dependency security: `python-dotenv` is pinned to patched `1.2.2` after the GitHub Dependabot alert for versions below `1.2.2`; GitHub rescan/alert closure remains a release check.
 
 Render Free services can sleep and use ephemeral filesystems, so this environment is suitable for staging, demos and invited pilots only. It must not be presented as always-on commercial production.
 

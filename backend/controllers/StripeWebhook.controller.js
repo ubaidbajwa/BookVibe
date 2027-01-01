@@ -3,7 +3,9 @@ import BookingModel from '../models/BookingModel.js';
 import ProcessedWebhookEvent from '../models/ProcessedWebhookEvent.js';
 import notificationService from '../services/notification.service.js';
 import AuditEvent from '../models/AuditEventModel.js';
+import FinancialLedger from '../models/FinancialLedgerModel.js';
 import { recordAuditEvent } from '../utils/auditEvent.js';
+import { recordFinancialLedgerEntry } from '../utils/financialLedger.js';
 import {
   applyPaymentSucceeded,
   applyPaymentFailed,
@@ -40,9 +42,9 @@ const recordWebhookAudit = async (model, {
   },
 });
 
-const auditWebhookOutcome = async (params) => {
+const auditWebhookOutcome = async (params, auditModel = AuditEvent) => {
   try {
-    await recordWebhookAudit(AuditEvent, params);
+    await recordWebhookAudit(auditModel, params);
   } catch (error) {
     // Audit failure must not turn a successfully acknowledged Stripe delivery
     // into a retry storm. The business handler remains the source of truth.
@@ -68,8 +70,8 @@ const pickBookingIdFromMetadata = (obj = {}) => {
  * @param {Object} query - The Mongoose query object.
  * @returns {Promise<Object|null>} The populated booking document.
  */
-const populateBooking = (query) => {
-  return BookingModel.findOne(query)
+const populateBooking = (query, bookingModel = BookingModel) => {
+  return bookingModel.findOne(query)
     .populate('propertyId', 'name hostBy')
     .populate('userId', 'username');
 };
@@ -86,12 +88,13 @@ const populateBooking = (query) => {
 const resolveBooking = async ({
   sessionId = null,
   paymentIntentId = null,
-  metadataBookingId = null
+  metadataBookingId = null,
+  bookingModel = BookingModel,
 }) => {
   if (metadataBookingId) {
     const byMetadata = await populateBooking({
       _id: metadataBookingId
-    });
+    }, bookingModel);
     if (byMetadata) {
       return byMetadata;
     }
@@ -100,7 +103,7 @@ const resolveBooking = async ({
   if (sessionId) {
     const bySession = await populateBooking({
       stripeSessionId: sessionId
-    });
+    }, bookingModel);
     if (bySession) {
       return bySession;
     }
@@ -109,7 +112,7 @@ const resolveBooking = async ({
   if (paymentIntentId) {
     const byIntent = await populateBooking({
       stripePaymentIntentId: paymentIntentId
-    });
+    }, bookingModel);
     if (byIntent) {
       return byIntent;
     }
@@ -126,7 +129,7 @@ const resolveBooking = async ({
  * @param {string} source - The source of the payment update.
  * @returns {Promise<Object>} The updated booking document.
  */
-const markBookingPaid = async (booking, paymentIntentId = null, source = 'webhook') => {
+const markBookingPaid = async (booking, paymentIntentId = null, source = 'webhook', notifier = notificationService) => {
   if (!booking) {
     return booking;
   }
@@ -141,7 +144,7 @@ const markBookingPaid = async (booking, paymentIntentId = null, source = 'webhoo
 
   await booking.save();
 
-  await notificationService.notifyHost(booking.propertyId.hostBy, 'booking:payment', {
+  await notifier.notifyHost(booking.propertyId.hostBy, 'booking:payment', {
     type: 'payment',
     severity: 'success',
     title: 'Payment Received',
@@ -154,7 +157,7 @@ const markBookingPaid = async (booking, paymentIntentId = null, source = 'webhoo
     },
   });
 
-  await notificationService.notifyUser(booking.userId, 'booking:payment', {
+  await notifier.notifyUser(booking.userId, 'booking:payment', {
     type: 'payment',
     severity: 'success',
     title: 'Booking Confirmed',
@@ -178,7 +181,7 @@ const markBookingPaid = async (booking, paymentIntentId = null, source = 'webhoo
  * @param {string} reason - The reason for failure.
  * @returns {Promise<Object>} The updated booking document.
  */
-const markBookingFailed = async (booking, reason = 'Payment failed') => {
+const markBookingFailed = async (booking, reason = 'Payment failed', notifier = notificationService) => {
   // Only act on bookings still awaiting payment. The schema's paymentStatus enum
   // is ['pending','paid','failed','refunded'] — 'pending' is the unpaid state, so
   // the old 'unpaid' guard never matched and abandoned/failed Stripe checkouts were
@@ -196,7 +199,7 @@ const markBookingFailed = async (booking, reason = 'Payment failed') => {
 
   await booking.save();
 
-  await notificationService.notifyUser(booking.userId, 'booking:payment', {
+  await notifier.notifyUser(booking.userId, 'booking:payment', {
     type: 'payment',
     severity: 'danger',
     title: 'Payment Failed',
@@ -222,7 +225,15 @@ const markBookingFailed = async (booking, reason = 'Payment failed') => {
  * @param {import('express').Response} res - Express response object.
  * @returns {Promise<void>}
  */
-const stripeWebhook = async (req, res) => {
+const stripeWebhook = async (req, res, dependencies = {}) => {
+  const {
+    stripeClient = stripe,
+    bookingModel = BookingModel,
+    processedWebhookModel = ProcessedWebhookEvent,
+    auditModel = AuditEvent,
+    ledgerModel = FinancialLedger,
+    notifier = notificationService,
+  } = dependencies;
   const sig = req.headers['stripe-signature'];
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
@@ -237,7 +248,7 @@ const stripeWebhook = async (req, res) => {
   let event;
 
   try {
-    event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
+    event = stripeClient.webhooks.constructEvent(req.body, sig, webhookSecret);
   } catch (err) {
     console.error('[Webhook] Signature verification failed:', err.message);
     return res.status(400).send(`Webhook Error: ${err.message}`);
@@ -247,7 +258,7 @@ const stripeWebhook = async (req, res) => {
   // lease makes concurrent delivery safe while allowing recovery after a
   // process dies after insertion but before business handling completes.
   try {
-    const claim = await claimWebhookEvent(ProcessedWebhookEvent, {
+    const claim = await claimWebhookEvent(processedWebhookModel, {
       eventId: event.id,
       eventType: event.type,
     });
@@ -259,7 +270,7 @@ const stripeWebhook = async (req, res) => {
         result: 'success',
         status: 'duplicate',
         requestId: req.id || req.get?.('x-request-id'),
-      });
+      }, auditModel);
       return res.status(claim.retryable ? 503 : 200).json({
         received: !claim.retryable,
         ...(claim.retryable ? { error: 'Webhook event claim raced; retry' } : { duplicate: true }),
@@ -286,6 +297,7 @@ const stripeWebhook = async (req, res) => {
             sessionId: session.id,
             paymentIntentId: session.payment_intent || null,
             metadataBookingId: pickBookingIdFromMetadata(session),
+            bookingModel,
           });
 
           if (!booking) {
@@ -295,7 +307,15 @@ const stripeWebhook = async (req, res) => {
 
           targetBookingId = booking._id;
           validatePaymentSuccess(booking, session, { sessionId: session.id });
-          await markBookingPaid(booking, session.payment_intent || null, 'checkout.session.completed');
+          await markBookingPaid(booking, session.payment_intent || null, 'checkout.session.completed', notifier);
+          await recordFinancialLedgerEntry(ledgerModel, {
+            eventKey: `stripe-payment:${booking._id}:${session.payment_intent || 'unknown'}`,
+            entryType: 'stripe_payment',
+            direction: 'credit',
+            amount: booking.totalPrice,
+            bookingId: booking._id,
+            metadata: { provider: 'stripe', providerEventId: event.id, paymentIntentId: session.payment_intent || null },
+          });
           break;
         }
 
@@ -306,12 +326,13 @@ const stripeWebhook = async (req, res) => {
             sessionId: session.id,
             paymentIntentId: session.payment_intent || null,
             metadataBookingId: pickBookingIdFromMetadata(session),
+            bookingModel,
           });
           if (!booking) {
             break;
           }
           targetBookingId = booking._id;
-          await markBookingFailed(booking, 'checkout.session.expired');
+          await markBookingFailed(booking, 'checkout.session.expired', notifier);
           break;
         }
 
@@ -321,6 +342,7 @@ const stripeWebhook = async (req, res) => {
           const booking = await resolveBooking({
             paymentIntentId: intent.id,
             metadataBookingId: pickBookingIdFromMetadata(intent),
+            bookingModel,
           });
           if (!booking) {
             console.error(`[Webhook] No booking found for payment_intent.succeeded | intent=${intent.id}`);
@@ -328,7 +350,15 @@ const stripeWebhook = async (req, res) => {
           }
           targetBookingId = booking._id;
           validatePaymentSuccess(booking, intent);
-          await markBookingPaid(booking, intent.id, 'payment_intent.succeeded');
+          await markBookingPaid(booking, intent.id, 'payment_intent.succeeded', notifier);
+          await recordFinancialLedgerEntry(ledgerModel, {
+            eventKey: `stripe-payment:${booking._id}:${intent.id}`,
+            entryType: 'stripe_payment',
+            direction: 'credit',
+            amount: booking.totalPrice,
+            bookingId: booking._id,
+            metadata: { provider: 'stripe', providerEventId: event.id, paymentIntentId: intent.id },
+          });
           break;
         }
 
@@ -338,6 +368,7 @@ const stripeWebhook = async (req, res) => {
           const booking = await resolveBooking({
             paymentIntentId: intent.id,
             metadataBookingId: pickBookingIdFromMetadata(intent),
+            bookingModel,
           });
           if (!booking) {
             break;
@@ -353,6 +384,7 @@ const stripeWebhook = async (req, res) => {
           const booking = await resolveBooking({
             paymentIntentId: charge.payment_intent || null,
             metadataBookingId: pickBookingIdFromMetadata(charge),
+            bookingModel,
           });
           if (!booking) {
             break;
@@ -361,17 +393,24 @@ const stripeWebhook = async (req, res) => {
           targetBookingId = booking._id;
           validateRefundWebhook(booking, charge);
           const refundTransition = applyRefundSucceeded(booking);
-          if (!refundTransition.applied) {
-            break;
+          if (refundTransition.applied) {
+            Object.assign(booking, refundTransition.update, { refundResolvedAt: new Date() });
+            booking.stripeRefundAmount = charge.amount_refunded;
+            booking.stripeRefundCurrency = String(charge.currency).toLowerCase();
+            booking.stripeRefundStatus = 'succeeded';
+            booking.stripeRefundCheckedAt = new Date();
+            await booking.save();
           }
-          Object.assign(booking, refundTransition.update, { refundResolvedAt: new Date() });
-          booking.stripeRefundAmount = charge.amount_refunded;
-          booking.stripeRefundCurrency = String(charge.currency).toLowerCase();
-          booking.stripeRefundStatus = 'succeeded';
-          booking.stripeRefundCheckedAt = new Date();
-          await booking.save();
+          await recordFinancialLedgerEntry(ledgerModel, {
+            eventKey: `stripe-refund:${event.id}`,
+            entryType: 'stripe_refund',
+            direction: 'debit',
+            amount: booking.refundAmount,
+            bookingId: booking._id,
+            metadata: { provider: 'stripe', providerEventId: event.id, refundStatus: 'succeeded' },
+          });
 
-          await notificationService.notifyUser(booking.userId, 'refund:updated', {
+          if (refundTransition.applied) await notifier.notifyUser(booking.userId, 'refund:updated', {
             type: 'refund',
             severity: 'success',
             title: 'Refund Confirmed',
@@ -389,7 +428,7 @@ const stripeWebhook = async (req, res) => {
         break;
     }
 
-    await markWebhookProcessed(ProcessedWebhookEvent, event.id);
+    await markWebhookProcessed(processedWebhookModel, event.id);
     await auditWebhookOutcome({
       eventId: event.id,
       eventType: event.type,
@@ -397,11 +436,11 @@ const stripeWebhook = async (req, res) => {
       status: 'processed',
       targetId: targetBookingId,
       requestId: req.id || req.get?.('x-request-id'),
-    });
+    }, auditModel);
 
     return res.status(200).json({ received: true });
   } catch (error) {
-    await markWebhookFailed(ProcessedWebhookEvent, event.id, error?.code || 'handler_error');
+    await markWebhookFailed(processedWebhookModel, event.id, error?.code || 'handler_error');
     await auditWebhookOutcome({
       eventId: event.id,
       eventType: event.type,
@@ -410,7 +449,7 @@ const stripeWebhook = async (req, res) => {
       targetId: targetBookingId,
       requestId: req.id || req.get?.('x-request-id'),
       reasonCode: error?.code || 'handler_error',
-    });
+    }, auditModel);
     console.error('[Webhook] Handler error:', error);
     return res.status(500).json({ received: false, error: 'Handler error — will retry' });
   }
@@ -419,5 +458,10 @@ const stripeWebhook = async (req, res) => {
 export {
   stripeWebhook,
   markBookingPaid,
-  recordWebhookAudit
+  recordWebhookAudit,
+  createStripeWebhookHandler,
 };
+
+const createStripeWebhookHandler = (dependencies = {}) => (req, res) => (
+  stripeWebhook(req, res, dependencies)
+);

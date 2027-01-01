@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 const financialLedgerSchema = new mongoose.Schema({
   eventKey: { type: String, required: true, unique: true, immutable: true },
-  entryType: { type: String, enum: ['cash_commission_debt', 'payout_created', 'refund'], required: true, immutable: true },
+  entryType: { type: String, enum: ['cash_commission_debt', 'payout_created', 'refund', 'stripe_payment', 'stripe_refund'], required: true, immutable: true },
   direction: { type: String, enum: ['debit', 'credit'], required: true, immutable: true },
   amount: { type: Number, required: true, min: 0, immutable: true },
   currency: { type: String, default: 'PKR', immutable: true },

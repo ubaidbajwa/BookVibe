@@ -79,3 +79,5 @@ Before a successful payment transition, the backend verifies the stored checkout
 
 Webhook event IDs are claimed before business handling with a unique index and a five-minute lease. Active duplicates are acknowledged without repeating the business effect; stale `processing` records can be reclaimed after a crash. Handler failures become `failed` with a bounded error code and one-minute retry backoff instead of deleting evidence; `processed` records are terminal. Full HTTP delivery proof and operational retry monitoring remain launch work.
 
+Stripe payment ledger entries use an idempotent key based on booking and payment intent; refund entries use the webhook event key. Both store only operational provider identifiers, amount and currency-safe metadata. The ledger is append-only and duplicate keys return the existing entry. External Stripe settlement and MongoDB transaction-level verification remain staging concerns.
+
